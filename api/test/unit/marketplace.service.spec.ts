@@ -58,6 +58,7 @@ describe('MarketplaceService', () => {
     const trade = await service.buyCredits('buyer-1', 'GBUYER', 12, 10);
 
     expect(stellar.buyCredits).toHaveBeenCalledWith('GBUYER', 12, 10);
+    expect(stellar.transferCredit).not.toHaveBeenCalled();
     expect(prisma.trade.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ buyerId: 'buyer-1', amount: 10, totalPrice: 100 }),
     }));
@@ -84,17 +85,32 @@ describe('MarketplaceService', () => {
     expect(prisma.offer.update).toHaveBeenCalledWith({ where: { offerId: 12 }, data: { status: 'EXPIRED' } });
   });
 
-  it('cancels only active offers owned by the caller', async () => {
+  it('rejects non-positive purchase amounts', async () => {
+    await expect(service.buyCredits('buyer-1', 'GBUYER', 12, 0)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.buyCredits('buyer-1', 'GBUYER', 12, -5)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('cancels only active offers owned by the caller using their wallet', async () => {
     prisma.offer.findUnique.mockResolvedValue({ offerId: 3, sellerId: 'seller-1', status: 'ACTIVE' });
     stellar.cancelOffer.mockResolvedValue(true);
     prisma.offer.update.mockResolvedValue({ offerId: 3, status: 'CANCELLED' });
 
-    await expect(service.cancelOffer('seller-1', 3)).resolves.toEqual({ offerId: 3, status: 'CANCELLED' });
+    await expect(service.cancelOffer('seller-1', 'GSELLER', 3)).resolves.toEqual({ offerId: 3, status: 'CANCELLED' });
+    expect(stellar.cancelOffer).toHaveBeenCalledWith('GSELLER', 3);
   });
 
   it('throws when cancelling a missing offer', async () => {
     prisma.offer.findUnique.mockResolvedValue(null);
 
-    await expect(service.cancelOffer('seller-1', 404)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.cancelOffer('seller-1', 'GSELLER', 404)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('guards against zero-volume days in getPriceHistory', async () => {
+    prisma.trade.findMany.mockResolvedValue([
+      { amount: 0, totalPrice: 0, createdAt: new Date('2026-06-01T12:00:00Z') },
+    ]);
+
+    const history = await service.getPriceHistory();
+    expect(history).toEqual([{ date: '2026-06-01', volume: 0, vwap: 0, tradeCount: 1 }]);
   });
 });

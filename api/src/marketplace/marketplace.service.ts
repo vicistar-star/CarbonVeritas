@@ -98,6 +98,10 @@ export class MarketplaceService {
   }
 
   async buyCredits(userId: string, wallet: string, offerId: number, amount: number) {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new BadRequestException('Purchase amount must be positive');
+    }
+
     const offer = await this.prisma.offer.findUnique({
       where: { offerId },
       include: { credit: true },
@@ -134,8 +138,6 @@ export class MarketplaceService {
     if (!success) {
       throw new BadRequestException('On-chain transaction failed');
     }
-
-    await this.stellar.transferCredit(wallet, offer.sellerId, offer.credit.creditId);
 
     const [trade] = await Promise.all([
       this.prisma.trade.create({
@@ -178,7 +180,7 @@ export class MarketplaceService {
     return trade;
   }
 
-  async cancelOffer(userId: string, offerId: number) {
+  async cancelOffer(userId: string, wallet: string, offerId: number) {
     const offer = await this.prisma.offer.findUnique({ where: { offerId } });
 
     if (!offer) {
@@ -193,7 +195,7 @@ export class MarketplaceService {
       throw new BadRequestException('Offer is not active');
     }
 
-    await this.stellar.cancelOffer(userId, offerId);
+    await this.stellar.cancelOffer(wallet, offerId);
 
     const cancelled = await this.prisma.offer.update({
       where: { offerId },
@@ -204,7 +206,7 @@ export class MarketplaceService {
 
     await this.events.emit('marketplace.offer.cancelled', {
       offerId,
-      caller: userId,
+      caller: wallet,
     });
 
     return cancelled;
@@ -219,7 +221,7 @@ export class MarketplaceService {
       status: filters.status ?? 'ACTIVE',
     };
 
-    if (filters.methodology || filters.geography || filters.maxPrice) {
+    if (filters.methodology || filters.geography) {
       where.credit = {};
 
       if (filters.methodology) {
@@ -232,10 +234,10 @@ export class MarketplaceService {
       if (filters.geography) {
         (where.credit as Record<string, unknown>).geography = filters.geography.toUpperCase();
       }
+    }
 
-      if (filters.maxPrice) {
-        where.pricePerTonne = { lte: filters.maxPrice };
-      }
+    if (filters.maxPrice) {
+      where.pricePerTonne = { lte: filters.maxPrice };
     }
 
     const [data, total] = await Promise.all([
@@ -318,7 +320,7 @@ export class MarketplaceService {
       .map(([date, b]) => ({
         date,
         volume: b.volume,
-        vwap: b.sum / b.volume,
+        vwap: b.volume > 0 ? b.sum / b.volume : 0,
         tradeCount: b.count,
       }))
       .sort((a, b) => a.date.localeCompare(b.date));

@@ -131,11 +131,9 @@ export class CreditsService {
       throw new BadRequestException('Credit is not in PENDING status');
     }
 
-    const alreadyApproved = credit.approvals.some(
-      (a) => a.verifierId === userId && a.approved,
-    );
-    if (alreadyApproved) {
-      throw new BadRequestException('Already approved this credit');
+    const alreadyVoted = credit.approvals.some((a) => a.verifierId === userId);
+    if (alreadyVoted) {
+      throw new BadRequestException('Already recorded a decision on this credit');
     }
 
     const txHash = await this.stellar.approveAndMint(wallet, creditId, dto.comments ?? '');
@@ -205,10 +203,8 @@ export class CreditsService {
       throw new BadRequestException('Credit is not in PENDING status');
     }
 
-    const alreadyRejected = credit.approvals.some(
-      (a) => a.verifierId === userId && !a.approved,
-    );
-    if (alreadyRejected) {
+    const alreadyVoted = credit.approvals.some((a) => a.verifierId === userId);
+    if (alreadyVoted) {
       throw new BadRequestException('Already recorded a decision on this credit');
     }
 
@@ -228,8 +224,9 @@ export class CreditsService {
     });
 
     const quorum = parseInt(process.env.VERIFIER_QUORUM ?? '3', 10);
+    const threshold = parseInt(process.env.VERIFIER_THRESHOLD ?? '2', 10);
 
-    if (totalRejections >= quorum) {
+    if (totalRejections > Math.max(quorum - threshold, 0)) {
       await this.prisma.credit.update({
         where: { creditId },
         data: { status: 'REJECTED' },
@@ -366,6 +363,15 @@ export class CreditsService {
           },
           orderBy: { createdAt: 'asc' },
         },
+        trades: {
+          include: {
+            buyer: { select: { id: true, stellarPub: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+        retirements: {
+          orderBy: { timestamp: 'asc' },
+        },
       },
     });
 
@@ -391,12 +397,34 @@ export class CreditsService {
       });
     }
 
-    if (credit.status === 'ACTIVE') {
+    if (credit.tokenId) {
       history.push({
         type: 'MINTED',
         timestamp: credit.updatedAt,
         actor: credit.issuer.stellarPub,
         details: { tokenId: credit.tokenId },
+      });
+    }
+
+    for (const trade of credit.trades ?? []) {
+      history.push({
+        type: 'TRADE',
+        timestamp: trade.createdAt,
+        actor: trade.buyer.stellarPub,
+        details: { amount: trade.amount, totalPrice: trade.totalPrice },
+      });
+    }
+
+    for (const retirement of credit.retirements ?? []) {
+      history.push({
+        type: 'RETIREMENT',
+        timestamp: retirement.timestamp,
+        actor: retirement.beneficiary,
+        details: {
+          tonnesRetired: retirement.tonnesRetired,
+          reason: retirement.reason,
+          txHash: retirement.txHash,
+        },
       });
     }
 

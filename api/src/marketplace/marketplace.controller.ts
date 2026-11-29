@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { MarketplaceService } from './marketplace.service';
+import { BuyCreditsDto } from './dto/buy-credits.dto';
 import { CreateOfferDto } from './dto/create-offer.dto';
 import { MarketplaceFilterDto } from './dto/marketplace-filter.dto';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -36,9 +37,9 @@ export class MarketplaceController {
   async buyCredits(
     @CurrentUser() user: { id: string; wallet: string },
     @Param('id', ParseIntPipe) id: number,
-    @Body('amount') amount: number,
+    @Body() dto: BuyCreditsDto,
   ) {
-    return this.marketplaceService.buyCredits(user.id, user.wallet, id, amount);
+    return this.marketplaceService.buyCredits(user.id, user.wallet, id, dto.amount);
   }
 
   @ApiBearerAuth()
@@ -48,7 +49,7 @@ export class MarketplaceController {
     @CurrentUser() user: { id: string; wallet: string },
     @Param('id', ParseIntPipe) id: number,
   ) {
-    return this.marketplaceService.cancelOffer(user.id, id);
+    return this.marketplaceService.cancelOffer(user.id, user.wallet, id);
   }
 
   @Public()

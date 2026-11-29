@@ -61,6 +61,6 @@ export class VerifiersController {
     @CurrentUser() user: { id: string; wallet: string },
     @Param('id') id: string,
   ) {
-    return this.verifiersService.heartbeat(id);
+    return this.verifiersService.heartbeat(id, user.id);
   }
 }

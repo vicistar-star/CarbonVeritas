@@ -3,6 +3,7 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { StellarService } from '../stellar/stellar.service';
@@ -39,7 +40,7 @@ export class VerifiersService {
         userId,
         stake: dto.stake,
         status: 'ACTIVE',
-        reputation: 0,
+        reputation: 100,
         heartbeatAt: new Date(),
       },
       include: {
@@ -133,13 +134,17 @@ export class VerifiersService {
     return credits;
   }
 
-  async heartbeat(id: string) {
+  async heartbeat(id: string, userId?: string) {
     const verifier = await this.prisma.verifier.findUnique({
       where: { id },
     });
 
     if (!verifier) {
       throw new NotFoundException('Verifier not found');
+    }
+
+    if (userId && verifier.userId !== userId) {
+      throw new ForbiddenException('You can only send heartbeats for your own verifier profile');
     }
 
     const updated = await this.prisma.verifier.update({

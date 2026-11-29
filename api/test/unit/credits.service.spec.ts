@@ -84,7 +84,7 @@ describe('CreditsService', () => {
     expect(result).toEqual({ creditId: 42, status: 'ACTIVE' });
   });
 
-  it('blocks duplicate approvals by the same verifier', async () => {
+  it('blocks duplicate or conflicting votes by the same verifier', async () => {
     prisma.verifier.findFirst.mockResolvedValue({ id: 'verifier-1', status: 'ACTIVE' });
     prisma.credit.findUnique.mockResolvedValue({
       id: 'credit-db-1',
@@ -96,6 +96,63 @@ describe('CreditsService', () => {
     await expect(
       service.approveCredit('verifier-user', 'GVERIFIER', 42, {}),
     ).rejects.toBeInstanceOf(BadRequestException);
+
+    await expect(
+      service.rejectCredit('verifier-user', 'GVERIFIER', 42, { reason: 'changed mind' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('marks credit REJECTED when rejections exceed quorum minus threshold', async () => {
+    process.env.VERIFIER_QUORUM = '3';
+    process.env.VERIFIER_THRESHOLD = '2';
+    prisma.verifier.findFirst.mockResolvedValue({ id: 'verifier-2', status: 'ACTIVE' });
+    prisma.credit.findUnique
+      .mockResolvedValueOnce({ id: 'credit-db-1', creditId: 42, status: 'PENDING', approvals: [] })
+      .mockResolvedValueOnce({ creditId: 42, status: 'REJECTED' });
+    stellar.rejectCredit.mockResolvedValue(true);
+    prisma.approval.create.mockResolvedValue({});
+    prisma.approval.count.mockResolvedValue(2); // > 3 - 2 = 1
+    prisma.credit.update.mockResolvedValue({});
+
+    const result = await service.rejectCredit('verifier-user-2', 'GVERIFIER2', 42, { reason: 'invalid docs' });
+    expect(prisma.credit.update).toHaveBeenCalledWith({
+      where: { creditId: 42 },
+      data: { status: 'REJECTED' },
+    });
+    expect(result).toEqual({ creditId: 42, status: 'REJECTED' });
+  });
+
+  it('includes MINTED, TRADE, and RETIREMENT entries in provenance', async () => {
+    const now = new Date('2026-06-01T00:00:00Z');
+    prisma.credit.findUnique.mockResolvedValue({
+      creditId: 42,
+      projectId: 'AMZ-001',
+      methodology: 'VCS:VM0007',
+      status: 'RETIRED',
+      tokenId: 'tok-42',
+      createdAt: now,
+      updatedAt: now,
+      issuer: { id: 'u1', stellarPub: 'GISSUER' },
+      owner: { id: 'u2', stellarPub: 'GBUYER' },
+      approvals: [
+        { approved: true, createdAt: now, comments: 'ok', verifier: { id: 'v1', stellarPub: 'GVER' } },
+      ],
+      trades: [
+        { createdAt: now, amount: 100, totalPrice: 2000, buyer: { id: 'u2', stellarPub: 'GBUYER' } },
+      ],
+      retirements: [
+        { timestamp: now, beneficiary: 'Acme Corp', tonnesRetired: 100, reason: 'Offset', txHash: 'tx-ret' },
+      ],
+    });
+
+    const provenance = await service.getProvenance(42);
+    expect(provenance.map((e) => e.type)).toEqual([
+      'ISSUANCE',
+      'APPROVAL',
+      'MINTED',
+      'TRADE',
+      'RETIREMENT',
+    ]);
   });
 
   it('requires an active verifier before approving', async () => {
