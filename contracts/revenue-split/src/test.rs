@@ -235,3 +235,41 @@ fn test_distribute_zero_or_negative_amount_fails() {
     }));
     assert!(res_neg.is_err());
 }
+
+#[test]
+fn test_configure_zero_bps_fails() {
+    let env = Env::default();
+    let (admin, _, client, _) = setup_test(&env);
+
+    let project_id = String::from_str(&env, "PRJ-ZERO");
+    let beneficiaries = vec![
+        &env,
+        (Address::generate(&env), 0u32),
+        (Address::generate(&env), 10000u32),
+    ];
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        client.configure(&admin, &project_id, &beneficiaries);
+    }));
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_revenue_split_emits_events() {
+    use soroban_sdk::testutils::Events as _;
+
+    let env = Env::default();
+    let (admin, _, client, token_id) = setup_test(&env);
+
+    let project_id = String::from_str(&env, "PRJ-EVT");
+    let ben = Address::generate(&env);
+    client.configure(&admin, &project_id, &vec![&env, (ben, 10000)]);
+    assert!(!env.events().all().is_empty());
+
+    let payer = Address::generate(&env);
+    let token_admin = token::StellarAssetClient::new(&env, &token_id);
+    token_admin.mint(&payer, &10_000);
+
+    assert!(client.distribute(&payer, &project_id, &token_id, &10_000));
+    assert!(!env.events().all().is_empty());
+}

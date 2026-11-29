@@ -44,7 +44,12 @@ impl RevenueSplit {
         let mut total_bps: u32 = 0;
         for i in 0..beneficiaries.len() {
             if let Some((_, bps)) = beneficiaries.get(i) {
-                total_bps += bps;
+                if bps == 0 {
+                    panic_with_error!(&env, Error::InvalidInput);
+                }
+                total_bps = total_bps
+                    .checked_add(bps)
+                    .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidInput));
             }
         }
 
@@ -52,12 +57,14 @@ impl RevenueSplit {
             panic_with_error!(&env, Error::InvalidInput);
         }
 
+        let beneficiary_count = beneficiaries.len();
         let config = RevenueConfig {
             project_id: project_id.clone(),
             beneficiaries,
             protocol_fee_bps: carbonveritas_shared::constants::PROTOCOL_FEE_BPS,
         };
         env.storage().instance().set(&project_id, &config);
+        env.events().publish((symbol_short!("rev_cfg"), project_id), beneficiary_count);
     }
 
     /// Distribute payment among configured beneficiaries.
@@ -78,7 +85,10 @@ impl RevenueSplit {
         let client = token::Client::new(&env, &asset);
         
         let fee_address: Address = env.storage().instance().get(&symbol_short!("fee_addr")).unwrap();
-        let fee = amount * (config.protocol_fee_bps as i128) / 10000;
+        let fee = amount
+            .checked_mul(config.protocol_fee_bps as i128)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidInput))
+            / 10000;
         let net_amount = amount - fee;
 
         if fee > 0 {
@@ -87,12 +97,17 @@ impl RevenueSplit {
 
         for i in 0..config.beneficiaries.len() {
             if let Some((beneficiary, bps)) = config.beneficiaries.get(i) {
-                let share = net_amount * (bps as i128) / 10000;
+                let share = net_amount
+                    .checked_mul(bps as i128)
+                    .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidInput))
+                    / 10000;
                 if share > 0 {
                     client.transfer(&caller, &beneficiary, &share);
                 }
             }
         }
+
+        env.events().publish((symbol_short!("rev_dist"), project_id, asset), amount);
         
         true
     }

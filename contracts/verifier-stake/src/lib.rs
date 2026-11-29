@@ -50,6 +50,8 @@ impl VerifierStake {
         list.push_back(verifier.clone());
         env.storage().instance().set(&symbol_short!("v_list"), &list);
 
+        env.events().publish((symbol_short!("v_reg"), verifier.clone()), MIN_STAKE_AMOUNT);
+
         true
     }
 
@@ -71,6 +73,7 @@ impl VerifierStake {
         record.total_staked = record.total_staked.checked_add(amount)
             .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidInput));
         env.storage().instance().set(&verifier, &record);
+        env.events().publish((symbol_short!("v_stake"), verifier.clone()), amount);
         true
     }
 
@@ -101,6 +104,7 @@ impl VerifierStake {
             .unwrap_or_else(|| panic_with_error!(&env, Error::InsufficientStake));
         record.reputation_score = record.reputation_score.saturating_sub(10);
         env.storage().instance().set(&verifier, &record);
+        env.events().publish((symbol_short!("v_slash"), verifier.clone()), amount);
         
         true
     }
@@ -116,14 +120,16 @@ impl VerifierStake {
             .get(&verifier)
             .unwrap_or_else(|| panic_with_error!(&env, Error::VerifierNotFound));
         
-        let elapsed = env.ledger().timestamp() - record.registered_at;
+        let elapsed = env.ledger().timestamp().saturating_sub(record.registered_at);
         if elapsed < COOLDOWN_PERIOD_SECONDS {
             panic_with_error!(&env, Error::CooldownActive);
         }
 
-        let asset: Address = env.storage().instance().get(&symbol_short!("asset")).unwrap();
-        let client = token::Client::new(&env, &asset);
-        client.transfer(&env.current_contract_address(), &verifier, &record.total_staked);
+        if record.total_staked > 0 {
+            let asset: Address = env.storage().instance().get(&symbol_short!("asset")).unwrap();
+            let client = token::Client::new(&env, &asset);
+            client.transfer(&env.current_contract_address(), &verifier, &record.total_staked);
+        }
 
         env.storage().instance().remove(&verifier);
         
@@ -137,6 +143,7 @@ impl VerifierStake {
             }
         }
         env.storage().instance().set(&symbol_short!("v_list"), &new_list);
+        env.events().publish((symbol_short!("v_unreg"), verifier.clone()), record.total_staked);
 
         true
     }
@@ -174,5 +181,6 @@ impl VerifierStake {
             .unwrap_or_else(|| panic_with_error!(&env, Error::VerifierNotFound));
         record.last_heartbeat = env.ledger().timestamp();
         env.storage().instance().set(&verifier, &record);
+        env.events().publish((symbol_short!("v_hb"), verifier.clone()), record.last_heartbeat);
     }
 }

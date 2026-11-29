@@ -261,3 +261,26 @@ fn test_stake_multiple_times() {
     let record = client.get_verifier(&verifier);
     assert_eq!(record.total_staked, MIN_STAKE_AMOUNT + 2000);
 }
+
+#[test]
+fn test_events_emitted_and_unregister_after_full_slash() {
+    use soroban_sdk::testutils::Events as _;
+
+    let env = Env::default();
+    let (admin, token_id, client, _) = setup_test(&env);
+
+    let verifier = fund_and_register(&env, &client, &token_id);
+    assert!(!env.events().all().is_empty());
+
+    client.slash(&admin, &verifier, &MIN_STAKE_AMOUNT);
+    assert!(!env.events().all().is_empty());
+
+    let record = client.get_verifier(&verifier);
+    assert_eq!(record.total_staked, 0);
+
+    // Advance past cooldown and unregister with 0 remaining stake
+    env.ledger().set_timestamp(env.ledger().timestamp() + COOLDOWN_PERIOD_SECONDS + 1);
+    assert!(client.unregister(&verifier));
+    assert!(!client.is_verifier(&verifier));
+    assert!(!env.events().all().is_empty());
+}
