@@ -4,6 +4,18 @@ function createPrismaMock(): any {
   return {
     user: {
       upsert: jest.fn(async () => ({ id: 'user-1' })),
+      findUnique: jest.fn(async () => ({ id: 'user-1' })),
+    },
+    verifier: {
+      findFirst: jest.fn(async () => ({
+        id: 'verifier-1',
+        userId: 'user-1',
+        stake: 1000,
+        reputation: 100,
+        status: 'ACTIVE',
+      })),
+      create: jest.fn(async () => ({ id: 'verifier-1' })),
+      update: jest.fn(async () => ({})),
     },
     credit: {
       upsert: jest.fn(async () => ({ id: 'credit-1' })),
@@ -515,6 +527,172 @@ describe('IndexerSync', () => {
           },
         }),
       ).resolves.toBeUndefined();
+    });
+
+    it('parses and processes VerifierRegistered events', async () => {
+      const prisma = createPrismaMock();
+      prisma.verifier.findFirst.mockResolvedValueOnce(null);
+      const sync = new IndexerSync(prisma, 'http://rpc.test');
+
+      const parsed = (sync as unknown as { parseRpcEvent(e: unknown): SyncEvent | null }).parseRpcEvent(
+        rpcEvent({
+          topic: ['v_reg', 'GVERIFIER1'],
+          value: { i128: { value: '1000' } },
+          txHash: 'tx-vreg',
+          ledger: 20,
+        }),
+      );
+
+      expect(parsed).toEqual({
+        type: 'VerifierRegistered',
+        data: { verifier: 'GVERIFIER1', amount: 1000, txHash: 'tx-vreg', timestamp: 20 },
+      });
+
+      await sync.processEvent(parsed!);
+      expect(prisma.user.upsert).toHaveBeenCalledWith({
+        where: { stellarPub: 'GVERIFIER1' },
+        update: {},
+        create: { stellarPub: 'GVERIFIER1' },
+      });
+      expect(prisma.verifier.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 'user-1',
+            status: 'ACTIVE',
+            stake: 1000,
+            reputation: 100,
+          }),
+        }),
+      );
+    });
+
+    it('parses and processes VerifierStaked events', async () => {
+      const prisma = createPrismaMock();
+      const sync = new IndexerSync(prisma, 'http://rpc.test');
+
+      const parsed = (sync as unknown as { parseRpcEvent(e: unknown): SyncEvent | null }).parseRpcEvent(
+        rpcEvent({
+          topic: ['v_stake', 'GVERIFIER1'],
+          value: { i128: { value: '500' } },
+          txHash: 'tx-vstake',
+          ledger: 21,
+        }),
+      );
+
+      expect(parsed?.type).toBe('VerifierStaked');
+      await sync.processEvent(parsed!);
+      expect(prisma.verifier.update).toHaveBeenCalledWith({
+        where: { id: 'verifier-1' },
+        data: { stake: 1500 },
+      });
+    });
+
+    it('parses and processes VerifierSlashed events and marks SLASHED when stake reaches 0', async () => {
+      const prisma = createPrismaMock();
+      const sync = new IndexerSync(prisma, 'http://rpc.test');
+
+      const parsed = (sync as unknown as { parseRpcEvent(e: unknown): SyncEvent | null }).parseRpcEvent(
+        rpcEvent({
+          topic: ['v_slash', 'GVERIFIER1'],
+          value: { i128: { value: '1000' } },
+          txHash: 'tx-vslash',
+          ledger: 22,
+        }),
+      );
+
+      expect(parsed?.type).toBe('VerifierSlashed');
+      await sync.processEvent(parsed!);
+      expect(prisma.verifier.update).toHaveBeenCalledWith({
+        where: { id: 'verifier-1' },
+        data: { stake: 0, reputation: 90, status: 'SLASHED' },
+      });
+    });
+
+    it('skips VerifierSlashed gracefully when verifier record is missing', async () => {
+      const prisma = createPrismaMock();
+      prisma.verifier.findFirst.mockResolvedValueOnce(null);
+      const sync = new IndexerSync(prisma, 'http://rpc.test');
+
+      await sync.processEvent({
+        type: 'VerifierSlashed',
+        data: { verifier: 'GMISSING', amount: 100, txHash: 'tx', timestamp: 22 },
+      });
+      expect(prisma.verifier.update).not.toHaveBeenCalled();
+    });
+
+    it('parses and processes VerifierUnregistered events', async () => {
+      const prisma = createPrismaMock();
+      const sync = new IndexerSync(prisma, 'http://rpc.test');
+
+      const parsed = (sync as unknown as { parseRpcEvent(e: unknown): SyncEvent | null }).parseRpcEvent(
+        rpcEvent({
+          topic: ['v_unreg', 'GVERIFIER1'],
+          value: { i128: { value: '1000' } },
+          txHash: 'tx-vunreg',
+          ledger: 23,
+        }),
+      );
+
+      expect(parsed?.type).toBe('VerifierUnregistered');
+      await sync.processEvent(parsed!);
+      expect(prisma.verifier.update).toHaveBeenCalledWith({
+        where: { id: 'verifier-1' },
+        data: { status: 'UNREGISTERED', stake: 0 },
+      });
+    });
+
+    it('parses and processes VerifierHeartbeat events', async () => {
+      const prisma = createPrismaMock();
+      const sync = new IndexerSync(prisma, 'http://rpc.test');
+
+      const parsed = (sync as unknown as { parseRpcEvent(e: unknown): SyncEvent | null }).parseRpcEvent(
+        rpcEvent({
+          topic: ['v_hb', 'GVERIFIER1'],
+          value: { u64: { value: '1700000000' } },
+          txHash: 'tx-vhb',
+          ledger: 24,
+        }),
+      );
+
+      expect(parsed?.type).toBe('VerifierHeartbeat');
+      await sync.processEvent(parsed!);
+      expect(prisma.verifier.update).toHaveBeenCalledWith({
+        where: { id: 'verifier-1' },
+        data: { heartbeatAt: new Date(1700000000 * 1000) },
+      });
+    });
+
+    it('parses and processes RevenueSplitConfigured and RevenueSplitDistributed events', async () => {
+      const prisma = createPrismaMock();
+      const sync = new IndexerSync(prisma, 'http://rpc.test');
+
+      const cfg = (sync as unknown as { parseRpcEvent(e: unknown): SyncEvent | null }).parseRpcEvent(
+        rpcEvent({
+          topic: ['rev_cfg', 'PRJ-001'],
+          value: { u32: { value: 2 } },
+          txHash: 'tx-revcfg',
+          ledger: 25,
+        }),
+      );
+      expect(cfg).toEqual({
+        type: 'RevenueSplitConfigured',
+        data: { projectId: 'PRJ-001', beneficiaryCount: 2, txHash: 'tx-revcfg', ledgerSequence: 25 },
+      });
+      await expect(sync.processEvent(cfg!)).resolves.toBeUndefined();
+
+      const dist = (sync as unknown as { parseRpcEvent(e: unknown): SyncEvent | null }).parseRpcEvent(
+        rpcEvent({
+          topic: ['rev_dist', 'PRJ-001', 'CUSDC'],
+          value: { i128: { value: '50000' } },
+          txHash: 'tx-revdist',
+          ledger: 26,
+        }),
+      );
+      expect(dist).toEqual({
+        type: 'RevenueSplitDistributed',
+        data: { projectId: 'PRJ-001', asset: 'CUSDC', amount: 50000, txHash: 'tx-revdist', ledgerSequence: 26 },
+      });
+      await expect(sync.processEvent(dist!)).resolves.toBeUndefined();
     });
   });
 });

@@ -14,6 +14,17 @@ import { processOfferCancelled, OfferCancelledEvent } from './processors/offer-c
 import { processCreditBridged, CreditBridgedEvent } from './processors/credit-bridged';
 import { processCreditBridgedOut, CreditBridgedOutEvent } from './processors/credit-bridged-out';
 import { processRegistryRootUpdated, RegistryRootUpdatedEvent } from './processors/registry-root-updated';
+import { processVerifierRegistered, VerifierRegisteredEvent } from './processors/verifier-registered';
+import { processVerifierStaked, VerifierStakedEvent } from './processors/verifier-staked';
+import { processVerifierSlashed, VerifierSlashedEvent } from './processors/verifier-slashed';
+import { processVerifierUnregistered, VerifierUnregisteredEvent } from './processors/verifier-unregistered';
+import { processVerifierHeartbeat, VerifierHeartbeatEvent } from './processors/verifier-heartbeat';
+import {
+  processRevenueSplitConfigured,
+  processRevenueSplitDistributed,
+  RevenueSplitConfiguredEvent,
+  RevenueSplitDistributedEvent,
+} from './processors/revenue-split';
 import { contractIds as readContractIds } from './config';
 
 const PAGE_LIMIT = 100;
@@ -31,7 +42,14 @@ export type SyncEvent =
   | { type: 'OfferCancelled'; data: OfferCancelledEvent }
   | { type: 'CreditBridged'; data: CreditBridgedEvent }
   | { type: 'CreditBridgedOut'; data: CreditBridgedOutEvent }
-  | { type: 'RegistryRootUpdated'; data: RegistryRootUpdatedEvent };
+  | { type: 'RegistryRootUpdated'; data: RegistryRootUpdatedEvent }
+  | { type: 'VerifierRegistered'; data: VerifierRegisteredEvent }
+  | { type: 'VerifierStaked'; data: VerifierStakedEvent }
+  | { type: 'VerifierSlashed'; data: VerifierSlashedEvent }
+  | { type: 'VerifierUnregistered'; data: VerifierUnregisteredEvent }
+  | { type: 'VerifierHeartbeat'; data: VerifierHeartbeatEvent }
+  | { type: 'RevenueSplitConfigured'; data: RevenueSplitConfiguredEvent }
+  | { type: 'RevenueSplitDistributed'; data: RevenueSplitDistributedEvent };
 
 export interface SyncCursor {
   ledgerSequence: number;
@@ -116,6 +134,27 @@ export class IndexerSync {
         break;
       case 'RegistryRootUpdated':
         await processRegistryRootUpdated(event.data);
+        break;
+      case 'VerifierRegistered':
+        await processVerifierRegistered(this.prisma, event.data);
+        break;
+      case 'VerifierStaked':
+        await processVerifierStaked(this.prisma, event.data);
+        break;
+      case 'VerifierSlashed':
+        await processVerifierSlashed(this.prisma, event.data);
+        break;
+      case 'VerifierUnregistered':
+        await processVerifierUnregistered(this.prisma, event.data);
+        break;
+      case 'VerifierHeartbeat':
+        await processVerifierHeartbeat(this.prisma, event.data);
+        break;
+      case 'RevenueSplitConfigured':
+        await processRevenueSplitConfigured(event.data);
+        break;
+      case 'RevenueSplitDistributed':
+        await processRevenueSplitDistributed(event.data);
         break;
     }
   }
@@ -255,7 +294,7 @@ export class IndexerSync {
     if (typeof v === 'bigint') return Number(v);
     if (v && typeof v === 'object') {
       const o = v as Record<string, unknown>;
-      const inner = o.u64 ?? o.i128 ?? o.i256 ?? o.value ?? o;
+      const inner = o.u32 ?? o.u64 ?? o.i128 ?? o.i256 ?? o.value ?? o;
       if (inner && typeof inner === 'object') {
         return Number((inner as Record<string, unknown>).value ?? 0);
       }
@@ -347,6 +386,84 @@ export class IndexerSync {
               ledgerSequence: Number(rpcEvent.ledger ?? 0),
               txHash: String(rpcEvent.txHash ?? ''),
               timestamp: Number(rpcEvent.ledger ?? 0),
+            },
+          };
+        }
+        case 'v_reg': {
+          return {
+            type: 'VerifierRegistered',
+            data: {
+              verifier: this.toStringValue(topic[1]),
+              amount: this.toNumber(value),
+              txHash: String(rpcEvent.txHash ?? ''),
+              timestamp: Number(rpcEvent.ledger ?? 0),
+            },
+          };
+        }
+        case 'v_stake': {
+          return {
+            type: 'VerifierStaked',
+            data: {
+              verifier: this.toStringValue(topic[1]),
+              amount: this.toNumber(value),
+              txHash: String(rpcEvent.txHash ?? ''),
+              timestamp: Number(rpcEvent.ledger ?? 0),
+            },
+          };
+        }
+        case 'v_slash': {
+          return {
+            type: 'VerifierSlashed',
+            data: {
+              verifier: this.toStringValue(topic[1]),
+              amount: this.toNumber(value),
+              txHash: String(rpcEvent.txHash ?? ''),
+              timestamp: Number(rpcEvent.ledger ?? 0),
+            },
+          };
+        }
+        case 'v_unreg': {
+          return {
+            type: 'VerifierUnregistered',
+            data: {
+              verifier: this.toStringValue(topic[1]),
+              returnedStake: this.toNumber(value),
+              txHash: String(rpcEvent.txHash ?? ''),
+              timestamp: Number(rpcEvent.ledger ?? 0),
+            },
+          };
+        }
+        case 'v_hb': {
+          return {
+            type: 'VerifierHeartbeat',
+            data: {
+              verifier: this.toStringValue(topic[1]),
+              heartbeatAt: this.toNumber(value),
+              txHash: String(rpcEvent.txHash ?? ''),
+              timestamp: Number(rpcEvent.ledger ?? 0),
+            },
+          };
+        }
+        case 'rev_cfg': {
+          return {
+            type: 'RevenueSplitConfigured',
+            data: {
+              projectId: this.toStringValue(topic[1]),
+              beneficiaryCount: this.toNumber(value),
+              txHash: String(rpcEvent.txHash ?? ''),
+              ledgerSequence: Number(rpcEvent.ledger ?? 0),
+            },
+          };
+        }
+        case 'rev_dist': {
+          return {
+            type: 'RevenueSplitDistributed',
+            data: {
+              projectId: this.toStringValue(topic[1]),
+              asset: this.toStringValue(topic[2]),
+              amount: this.toNumber(value),
+              txHash: String(rpcEvent.txHash ?? ''),
+              ledgerSequence: Number(rpcEvent.ledger ?? 0),
             },
           };
         }
