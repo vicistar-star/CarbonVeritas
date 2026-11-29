@@ -3,6 +3,7 @@
 use soroban_sdk::{auth::InvokerContractAuthEntry, contract, contractimpl, panic_with_error, Address, Env, String, Vec};
 
 use carbonveritas_credit_registry::CreditRegistryClient;
+use carbonveritas_shared::constants::MAX_LISTINGS_PAGE;
 use carbonveritas_shared::credit_metadata::{Offer, OfferStatus};
 use carbonveritas_shared::errors::Error;
 
@@ -18,6 +19,9 @@ pub struct Marketplace;
 #[contractimpl]
 impl Marketplace {
     pub fn init(env: Env, admin: Address, credit_registry: Address) {
+        if storage::has_admin(&env) {
+            panic_with_error!(&env, Error::AlreadyExists);
+        }
         admin.require_auth();
         storage::write_admin(&env, &admin);
         storage::write_credit_registry(&env, &credit_registry);
@@ -91,7 +95,13 @@ impl Marketplace {
             panic_with_error!(&env, Error::InsufficientAmount);
         }
 
-        let payment_amount = (amount * offer.price_per_tonne) / 1000;
+        let payment_amount = amount
+            .checked_mul(offer.price_per_tonne)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidInput))
+            / 1000;
+        if payment_amount <= 0 {
+            panic_with_error!(&env, Error::InvalidInput);
+        }
         let token_client = soroban_sdk::token::Client::new(&env, &offer.currency);
         token_client.transfer(&buyer, &offer.seller, &payment_amount);
 
@@ -154,13 +164,65 @@ impl Marketplace {
 
     pub fn get_listings(
         env: Env,
-        _methodology_filter: Option<String>,
-        _geography_filter: Option<String>,
-        _max_price: Option<i128>,
+        methodology_filter: Option<String>,
+        geography_filter: Option<String>,
+        max_price: Option<i128>,
         offset: u32,
         limit: u32,
     ) -> Vec<Offer> {
-        storage::read_all_offers(&env, offset, limit)
+        let all_ids = storage::read_all_offer_ids(&env);
+        let page_limit = core::cmp::min(limit, MAX_LISTINGS_PAGE);
+        let mut result = Vec::new(&env);
+        if page_limit == 0 {
+            return result;
+        }
+
+        let needs_credit = methodology_filter.is_some() || geography_filter.is_some();
+        let registry_client = if needs_credit {
+            let credit_registry = storage::read_credit_registry(&env);
+            Some(CreditRegistryClient::new(&env, &credit_registry))
+        } else {
+            None
+        };
+
+        let mut matched: u32 = 0;
+        for i in 0..all_ids.len() {
+            let Some(id) = all_ids.get(i) else {
+                continue;
+            };
+            let offer = storage::read_offer(&env, id);
+            if offer.status != OfferStatus::Active {
+                continue;
+            }
+            if let Some(max) = max_price {
+                if offer.price_per_tonne > max {
+                    continue;
+                }
+            }
+            if let Some(ref client) = registry_client {
+                let credit = client.get_credit(&offer.credit_id);
+                if let Some(ref meth) = methodology_filter {
+                    if credit.methodology != *meth {
+                        continue;
+                    }
+                }
+                if let Some(ref geo) = geography_filter {
+                    if credit.geography != *geo {
+                        continue;
+                    }
+                }
+            }
+
+            if matched >= offset {
+                result.push_back(offer);
+                if result.len() >= page_limit {
+                    break;
+                }
+            }
+            matched += 1;
+        }
+
+        result
     }
 
     pub fn get_offer(env: Env, offer_id: u64) -> Offer {

@@ -161,11 +161,34 @@ pub fn add_credit_to_owner(env: &Env, owner: &Address, credit_id: u64) {
         .set(&(OWNER_LIST_PREFIX, owner.clone()), &list);
 }
 
+pub fn remove_credit_from_owner(env: &Env, owner: &Address, credit_id: u64) {
+    let list: Vec<u64> = env
+        .storage()
+        .instance()
+        .get(&(OWNER_LIST_PREFIX, owner.clone()))
+        .unwrap_or_else(|| vec![env]);
+    let mut new_list = vec![env];
+    for i in 0..list.len() {
+        if let Some(id) = list.get(i) {
+            if id != credit_id {
+                new_list.push_back(id);
+            }
+        }
+    }
+    env.storage()
+        .instance()
+        .set(&(OWNER_LIST_PREFIX, owner.clone()), &new_list);
+}
+
 pub fn read_credits_by_owner(env: &Env, owner: &Address) -> Vec<u64> {
     env.storage()
         .instance()
         .get(&(OWNER_LIST_PREFIX, owner.clone()))
         .unwrap_or_else(|| vec![env])
+}
+
+pub fn has_config(env: &Env) -> bool {
+    env.storage().instance().has(&DataKey::ContractConfig)
 }
 
 pub fn write_config(env: &Env, config: &ContractConfig) {

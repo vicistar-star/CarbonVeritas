@@ -77,6 +77,7 @@ fn test_retire_credit() {
     assert!(tracker.is_retired(&credit_id));
     let record = tracker.get_retirement_record(&credit_id).unwrap();
     assert_eq!(record.beneficiary, String::from_str(&env, "Acme Corp"));
+    assert_eq!(record.tonnes_retired, 1000);
     
     let credit = registry.get_credit(&credit_id);
     assert_eq!(credit.status, CreditStatus::Retired);
@@ -160,6 +161,8 @@ fn test_batch_retire() {
 
     let results = tracker.batch_retire(&owner, &retirements);
     assert_eq!(results.len(), 2);
+    assert_eq!(results.get(0).unwrap().tonnes_retired, 1000);
+    assert_eq!(results.get(1).unwrap().tonnes_retired, 1000);
 
     assert!(tracker.is_retired(&credit_id1));
     assert!(tracker.is_retired(&credit_id2));
@@ -274,6 +277,17 @@ fn test_retire_nonexistent_credit_fails() {
             &String::from_str(&env, "Acme Corp"),
             &String::from_str(&env, "2024"),
         );
+    }));
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_double_init_fails() {
+    let env = Env::default();
+    let (admin, registry_id, tracker, _) = setup_test(&env);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        tracker.init(&admin, &registry_id);
     }));
     assert!(result.is_err());
 }

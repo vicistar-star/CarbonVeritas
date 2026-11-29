@@ -724,3 +724,38 @@ fn test_update_config_invalid_bounds() {
     assert_eq!(config.verifier_threshold, 2);
     assert_eq!(config.verifier_quorum, 3);
 }
+
+#[test]
+fn test_double_init_fails() {
+    let env = Env::default();
+    let (admin, client) = setup_test(&env);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        client.init(&admin, &1, &2);
+    }));
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_transfer_credit_updates_owner_index() {
+    let env = Env::default();
+    let (admin, client) = setup_single_verifier(&env);
+    let issuer = Address::generate(&env);
+    let recipient = Address::generate(&env);
+    let verifier = Address::generate(&env);
+    client.add_verifier(&admin, &verifier);
+
+    let metadata = create_metadata(&env);
+    let credit_id = client.submit_credit(&issuer, &metadata, &String::from_str(&env, "ipfs://hash"));
+    client.approve_and_mint(&verifier, &credit_id, &String::from_str(&env, "ok"));
+
+    assert_eq!(client.get_credits_by_owner(&issuer).len(), 1);
+    assert_eq!(client.get_credits_by_owner(&recipient).len(), 0);
+
+    client.transfer_credit(&issuer, &recipient, &credit_id);
+
+    assert_eq!(client.get_owner(&credit_id), recipient);
+    assert_eq!(client.get_credits_by_owner(&issuer).len(), 0);
+    assert_eq!(client.get_credits_by_owner(&recipient).len(), 1);
+    assert_eq!(client.get_credits_by_owner(&recipient).get(0), Some(credit_id));
+}

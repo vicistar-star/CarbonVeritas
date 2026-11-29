@@ -28,6 +28,9 @@ pub struct RetireInput {
 #[contractimpl]
 impl RetirementTracker {
     pub fn init(env: Env, admin: Address, credit_registry: Address) {
+        if storage::has_admin(&env) {
+            panic_with_error!(&env, Error::AlreadyExists);
+        }
         admin.require_auth();
         storage::write_admin(&env, &admin);
         storage::write_credit_registry(&env, &credit_registry);
@@ -61,6 +64,7 @@ impl RetirementTracker {
             panic_with_error!(&env, Error::CreditNotOwned);
         }
 
+        let credit = client.get_credit(&credit_id);
         client.mark_retired(&env.current_contract_address(), &credit_id);
 
         let record = RetirementRecord {
@@ -69,7 +73,7 @@ impl RetirementTracker {
             beneficiary,
             reason,
             accounting_period,
-            tonnes_retired: 0,
+            tonnes_retired: credit.tonnes,
             tx_hash: BytesN::from_array(&env, &[0u8; 32]),
             ledger_sequence: env.ledger().sequence(),
             timestamp: env.ledger().timestamp(),
@@ -112,6 +116,7 @@ impl RetirementTracker {
                 panic_with_error!(&env, Error::CreditNotOwned);
             }
 
+            let credit = client.get_credit(&input.credit_id);
             client.mark_retired(&env.current_contract_address(), &input.credit_id);
 
             let record = RetirementRecord {
@@ -120,7 +125,7 @@ impl RetirementTracker {
                 beneficiary: input.beneficiary,
                 reason: input.reason,
                 accounting_period: input.accounting_period,
-                tonnes_retired: 0,
+                tonnes_retired: credit.tonnes,
                 tx_hash: BytesN::from_array(&env, &[0u8; 32]),
                 ledger_sequence: env.ledger().sequence(),
                 timestamp: env.ledger().timestamp(),

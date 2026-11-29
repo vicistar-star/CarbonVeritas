@@ -81,3 +81,7 @@ pub fn write_admin(env: &Env, admin: &Address) {
 pub fn read_admin(env: &Env) -> Address {
     env.storage().instance().get(&ADMIN_KEY).unwrap()
 }
+
+pub fn has_admin(env: &Env) -> bool {
+    env.storage().instance().has(&ADMIN_KEY)
+}

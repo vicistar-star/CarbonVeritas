@@ -351,3 +351,84 @@ fn test_create_offer_with_expiry() {
     assert_eq!(offer.expiry, Some(future));
     assert_eq!(offer.status, OfferStatus::Active);
 }
+
+#[test]
+fn test_double_init_fails() {
+    let env = Env::default();
+    let (admin, registry_id, marketplace, _, _) = setup_test(&env);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        marketplace.init(&admin, &registry_id);
+    }));
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_zero_payment_dust_purchase_fails() {
+    let env = Env::default();
+    let (admin, _registry_id, marketplace, registry, token_id) = setup_test(&env);
+
+    let seller = Address::generate(&env);
+    let buyer = Address::generate(&env);
+    let credit_id = setup_active_credit(&env, &registry, &admin, &seller);
+
+    let token_client = token::StellarAssetClient::new(&env, &token_id);
+    token_client.mint(&buyer, &100_000);
+
+    // price_per_tonne = 100, amount = 5 => (5 * 100) / 1000 = 0
+    let offer_id = marketplace.create_offer(&seller, &credit_id, &100, &500, &token_id, &None);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        marketplace.buy_credits(&buyer, &offer_id, &5);
+    }));
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_get_listings_filters() {
+    let env = Env::default();
+    let (admin, _registry_id, marketplace, registry, token_id) = setup_test(&env);
+
+    let seller = Address::generate(&env);
+    let verifier = Address::generate(&env);
+    registry.add_verifier(&admin, &verifier);
+
+    let mut m1 = create_metadata(&env);
+    m1.methodology = String::from_str(&env, "VCS-VM0007");
+    m1.geography = String::from_str(&env, "BR");
+    let c1 = registry.submit_credit(&seller, &m1, &String::from_str(&env, "ipfs://1"));
+    registry.approve_and_mint(&verifier, &c1, &String::from_str(&env, "ok"));
+
+    let mut m2 = create_metadata(&env);
+    m2.methodology = String::from_str(&env, "GS-REDD");
+    m2.geography = String::from_str(&env, "KE");
+    let c2 = registry.submit_credit(&seller, &m2, &String::from_str(&env, "ipfs://2"));
+    registry.approve_and_mint(&verifier, &c2, &String::from_str(&env, "ok"));
+
+    marketplace.create_offer(&seller, &c1, &5000, &100, &token_id, &None);
+    marketplace.create_offer(&seller, &c2, &15000, &100, &token_id, &None);
+
+    let by_price = marketplace.get_listings(&None, &None, &Some(10000), &0, &10);
+    assert_eq!(by_price.len(), 1);
+    assert_eq!(by_price.get(0).unwrap().credit_id, c1);
+
+    let by_meth = marketplace.get_listings(
+        &Some(String::from_str(&env, "GS-REDD")),
+        &None,
+        &None,
+        &0,
+        &10,
+    );
+    assert_eq!(by_meth.len(), 1);
+    assert_eq!(by_meth.get(0).unwrap().credit_id, c2);
+
+    let by_geo = marketplace.get_listings(
+        &None,
+        &Some(String::from_str(&env, "BR")),
+        &None,
+        &0,
+        &10,
+    );
+    assert_eq!(by_geo.len(), 1);
+    assert_eq!(by_geo.get(0).unwrap().credit_id, c1);
+}

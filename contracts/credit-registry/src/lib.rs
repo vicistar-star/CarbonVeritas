@@ -137,7 +137,10 @@ impl CreditRegistry {
             panic_with_error!(&env, Error::CreditNotActive);
         }
         storage::write_owner(&env, credit_id, &to);
-        storage::add_credit_to_owner(&env, &to, credit_id);
+        if from != to {
+            storage::remove_credit_from_owner(&env, &from, credit_id);
+            storage::add_credit_to_owner(&env, &to, credit_id);
+        }
         events::emit_credit_transferred(&env, credit_id, &from, &to);
         true
     }
@@ -183,6 +186,9 @@ impl CreditRegistry {
     /// Initialize the contract with admin and verifier configuration.
     /// Threshold must be >= 1 and <= quorum. Called once at deployment.
     pub fn init(env: Env, admin: Address, threshold: u32, quorum: u32) {
+        if storage::has_config(&env) {
+            panic_with_error!(&env, Error::AlreadyExists);
+        }
         if threshold == 0 || quorum == 0 || threshold > quorum {
             panic_with_error!(&env, Error::InvalidInput);
         }

@@ -1,7 +1,6 @@
 use soroban_sdk::{panic_with_error, Address, Env, Vec};
 
-use carbonveritas_shared::constants::MAX_LISTINGS_PAGE;
-use carbonveritas_shared::credit_metadata::{Offer, OfferStatus};
+use carbonveritas_shared::credit_metadata::Offer;
 
 const OFFER_PREFIX: &str = "o";
 const SELLER_LIST_PREFIX: &str = "s";
@@ -58,27 +57,11 @@ pub fn add_offer_to_all(env: &Env, offer_id: u64) {
     env.storage().instance().set(&ALL_OFFERS_KEY, &list);
 }
 
-pub fn read_all_offers(env: &Env, offset: u32, limit: u32) -> Vec<Offer> {
-    let list: Vec<u64> = env
-        .storage()
+pub fn read_all_offer_ids(env: &Env) -> Vec<u64> {
+    env.storage()
         .instance()
         .get(&ALL_OFFERS_KEY)
-        .unwrap_or_else(|| Vec::new(env));
-    let page_limit = core::cmp::min(limit, MAX_LISTINGS_PAGE);
-    let end = core::cmp::min(offset.saturating_add(page_limit), list.len());
-    if offset >= list.len() {
-        return Vec::new(env);
-    }
-    let mut result = Vec::new(env);
-    for i in offset..end {
-        if let Some(id) = list.get(i) {
-            let offer = read_offer(env, id);
-            if offer.status == OfferStatus::Active {
-                result.push_back(offer);
-            }
-        }
-    }
-    result
+        .unwrap_or_else(|| Vec::new(env))
 }
 
 pub fn write_credit_registry(env: &Env, addr: &Address) {
@@ -98,4 +81,8 @@ pub fn write_admin(env: &Env, admin: &Address) {
 
 pub fn read_admin(env: &Env) -> Address {
     env.storage().instance().get(&ADMIN_KEY).unwrap()
+}
+
+pub fn has_admin(env: &Env) -> bool {
+    env.storage().instance().has(&ADMIN_KEY)
 }
