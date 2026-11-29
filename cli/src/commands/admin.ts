@@ -110,6 +110,24 @@ export function registerAdminCommands(program: Command): void {
     });
 
   admin
+    .command('verifiers:slash <address>')
+    .description('Slash a verifier stake on-chain')
+    .requiredOption('--amount <amount>', 'Amount of stake to slash', Number)
+    .action(async (address: string, opts: { amount: number }) => {
+      try {
+        if (!Number.isFinite(opts.amount) || opts.amount <= 0) {
+          throw new Error('Amount must be a positive number');
+        }
+        const module = new AdminModule(getClient());
+        const result = await module.slashVerifier(address, opts.amount);
+        console.log(JSON.stringify(result, null, 2));
+      } catch (err: unknown) {
+        console.error('Error:', (err as Error).message);
+        process.exit(1);
+      }
+    });
+
+  admin
     .command('system')
     .description('Show system status and entity counts')
     .action(async () => {

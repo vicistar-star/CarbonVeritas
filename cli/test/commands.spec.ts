@@ -100,5 +100,9 @@ describe('CLI Commands Registration', () => {
     expect(names).toContain('webhooks');
     expect(names).toContain('admin');
     expect(names).toContain('reporting');
+
+    const admin = program.commands.find((c) => c.name() === 'admin');
+    const adminSubs = admin!.commands.map((c) => c.name());
+    expect(adminSubs).toContain('verifiers:slash');
   });
 });

@@ -5,6 +5,7 @@ import { SorobanClient } from '../stellar/soroban-client';
 import {
   decodeContractConfig,
   scAddress,
+  scI128,
   scU32,
   scU64,
   zipNativeFields,
@@ -138,6 +139,44 @@ export class AdminService {
       signerSecret: this.requireAdminSecret(),
     });
     return true;
+  }
+
+  async slashVerifier(address: string, amount: number): Promise<boolean> {
+    const contractId = this.requireContract('VERIFIER_STAKE_CONTRACT');
+    const adminPub = this.requireAdminPublicKey();
+    const adminSecret = this.requireAdminSecret();
+
+    const receipt = await this.soroban.invoke({
+      contractId,
+      method: 'slash',
+      args: [scAddress(adminPub), scAddress(address), scI128(amount)],
+      signerSecret: adminSecret,
+    });
+
+    const user = await this.prisma.user.findUnique({
+      where: { stellarPub: address },
+      select: { id: true },
+    });
+    if (user) {
+      const verifier = await this.prisma.verifier.findFirst({
+        where: { userId: user.id },
+      });
+      if (verifier) {
+        const newStake = Math.max(0, verifier.stake - amount);
+        const newReputation = Math.max(0, verifier.reputation - 10);
+        await this.prisma.verifier.update({
+          where: { id: verifier.id },
+          data: {
+            stake: newStake,
+            reputation: newReputation,
+            status: newStake === 0 ? 'SLASHED' : verifier.status,
+          },
+        });
+      }
+    }
+
+    this.logger.log(`Verifier slashed: address=${address}, amount=${amount}, tx=${receipt.hash}`);
+    return receipt.returnValue === true;
   }
 
   async getSystemStatus(): Promise<Record<string, unknown>> {

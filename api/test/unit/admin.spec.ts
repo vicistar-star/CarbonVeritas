@@ -162,6 +162,35 @@ describe('AdminService', () => {
     expect(soroban.invoke.mock.calls[1][0]).toMatchObject({ method: 'remove_verifier' });
   });
 
+  it('slashes a verifier on-chain and updates DB stake, reputation, and status', async () => {
+    soroban.invoke.mockResolvedValue({ hash: 'slash-tx', status: 'SUCCESS', returnValue: true });
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-v1' });
+    prisma.verifier.findFirst.mockResolvedValue({
+      id: 'ver-1',
+      userId: 'user-v1',
+      stake: 500,
+      reputation: 100,
+      status: 'ACTIVE',
+    });
+    prisma.verifier.update.mockResolvedValue({});
+
+    const ok = await service.slashVerifier(verifierKeypair.publicKey(), 500);
+
+    expect(ok).toBe(true);
+    const call = soroban.invoke.mock.calls[0][0];
+    expect(call.contractId).toBe('C2');
+    expect(call.method).toBe('slash');
+    expect(call.args.map(scValToNative)).toEqual([
+      adminKeypair.publicKey(),
+      verifierKeypair.publicKey(),
+      500n,
+    ]);
+    expect(prisma.verifier.update).toHaveBeenCalledWith({
+      where: { id: 'ver-1' },
+      data: { stake: 0, reputation: 90, status: 'SLASHED' },
+    });
+  });
+
   it('reports DB counts and RPC ledger health', async () => {
     prisma.user.count.mockResolvedValue(4);
     prisma.credit.count.mockResolvedValue(10);

@@ -696,3 +696,17 @@ describe('VerifiersModule', () => {
     expect(result.heartbeatAt).toBeDefined();
   });
 });
+
+describe('AdminModule', () => {
+  it('slashes a verifier stake', async () => {
+    const { client, requests } = makeHarness();
+    const admin = new AdminModule(client);
+
+    await admin.slashVerifier('GVERIFIER1', 5000);
+    expect(requests[0]).toMatchObject({
+      method: 'post',
+      url: '/admin/verifiers/slash',
+      data: { address: 'GVERIFIER1', amount: 5000 },
+    });
+  });
+});

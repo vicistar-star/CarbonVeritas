@@ -2,6 +2,7 @@ import { Body, Controller, Get, Patch, Post, UseGuards } from '@nestjs/common';
 import { AdminGuard } from './admin.guard';
 import { AdminService } from './admin.service';
 import {
+  SlashVerifierDto,
   UpdateConfigDto,
   VerifierAddressDto,
 } from './dto/admin.dto';
@@ -41,6 +42,11 @@ export class AdminController {
   @Post('verifiers/remove')
   removeVerifier(@Body() dto: VerifierAddressDto): Promise<boolean> {
     return this.adminService.removeVerifier(dto.address);
+  }
+
+  @Post('verifiers/slash')
+  slashVerifier(@Body() dto: SlashVerifierDto): Promise<boolean> {
+    return this.adminService.slashVerifier(dto.address, dto.amount);
   }
 
   @Get('system')

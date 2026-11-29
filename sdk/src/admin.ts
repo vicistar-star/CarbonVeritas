@@ -36,6 +36,10 @@ export class AdminModule {
     return this.client.post('/admin/verifiers/remove', { address });
   }
 
+  async slashVerifier(address: string, amount: number): Promise<boolean> {
+    return this.client.post('/admin/verifiers/slash', { address, amount });
+  }
+
   async getSystemStatus(): Promise<SystemStatus> {
     return this.client.get('/admin/system');
   }

@@ -1,7 +1,9 @@
 import {
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
+  IsPositive,
   IsString,
   Max,
   Min,
@@ -37,6 +39,15 @@ export class UpdateConfigDto {
 export class VerifierAddressDto {
   @IsString()
   address!: string;
+}
+
+export class SlashVerifierDto {
+  @IsString()
+  address!: string;
+
+  @IsNumber()
+  @IsPositive()
+  amount!: number;
 }
 
 export class NetworkSwitchDto {
