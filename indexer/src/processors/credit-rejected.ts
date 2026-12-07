@@ -23,17 +23,31 @@ export async function processCreditRejected(
     create: { stellarPub: event.verifier },
   });
 
-  await prisma.approval.create({
-    data: {
-      creditId: credit.id,
-      verifierId: verifier.id,
-      approved: false,
-      comments: event.reason,
-    },
+  const existing = await prisma.approval.findFirst?.({
+    where: { creditId: credit.id, verifierId: verifier.id },
   });
+  if (!existing) {
+    await prisma.approval.create({
+      data: {
+        creditId: credit.id,
+        verifierId: verifier.id,
+        approved: false,
+        comments: event.reason,
+      },
+    });
+  }
 
-  await prisma.credit.update({
-    where: { creditId: event.creditId },
-    data: { status: CreditStatus.REJECTED },
-  });
+  const threshold = Number(process.env.VERIFIER_THRESHOLD ?? '2');
+  const quorum = Number(process.env.VERIFIER_QUORUM ?? '3');
+  const rejectionCount =
+    (await prisma.approval.count?.({
+      where: { creditId: credit.id, approved: false },
+    })) ?? 1;
+
+  if (rejectionCount > Math.max(0, quorum - threshold)) {
+    await prisma.credit.update({
+      where: { creditId: event.creditId },
+      data: { status: CreditStatus.REJECTED },
+    });
+  }
 }

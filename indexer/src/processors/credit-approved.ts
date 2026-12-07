@@ -24,6 +24,11 @@ export async function processCreditApproved(
     create: { stellarPub: event.verifier },
   });
 
+  const existing = await prisma.approval.findFirst?.({
+    where: { creditId: credit.id, verifierId: verifier.id },
+  });
+  if (existing) return;
+
   await prisma.approval.create({
     data: {
       creditId: credit.id,

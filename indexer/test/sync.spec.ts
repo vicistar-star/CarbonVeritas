@@ -583,7 +583,7 @@ describe('IndexerSync', () => {
       await sync.processEvent(parsed!);
       expect(prisma.verifier.update).toHaveBeenCalledWith({
         where: { id: 'verifier-1' },
-        data: { stake: 1500 },
+        data: { stake: { increment: 500 } },
       });
     });
 
@@ -693,6 +693,69 @@ describe('IndexerSync', () => {
         data: { projectId: 'PRJ-001', asset: 'CUSDC', amount: 50000, txHash: 'tx-revdist', ledgerSequence: 26 },
       });
       await expect(sync.processEvent(dist!)).resolves.toBeUndefined();
+    });
+
+    it('decodes base64 XDR ScVal topics/values and 2-symbol contract tuples', () => {
+      const { xdr } = require('@stellar/stellar-sdk');
+      const sync = new IndexerSync(createPrismaMock(), 'http://rpc.test');
+
+      const t0 = xdr.ScVal.scvSymbol('credit').toXDR('base64');
+      const t1 = xdr.ScVal.scvSymbol('minted').toXDR('base64');
+      const val = xdr.ScVal.scvU64(xdr.Uint64.fromString('42')).toXDR('base64');
+
+      const parsed = (sync as unknown as { parseRpcEvent(e: unknown): SyncEvent | null }).parseRpcEvent(
+        rpcEvent({
+          topic: [t0, t1],
+          value: val,
+          txHash: 'tx-xdr',
+          ledger: 30,
+        }),
+      );
+
+      expect(parsed).toEqual({
+        type: 'CreditMinted',
+        data: {
+          creditId: 42,
+          tokenId: '',
+          timestamp: 30,
+          txHash: 'tx-xdr',
+        },
+      });
+    });
+
+    it('does not drop multiple events in the same ledger when event.id is present', async () => {
+      const { fetchMock } = makeFetchMock([
+        [
+          rpcEvent({
+            id: '0000000042-0000000001',
+            ledger: 42,
+            topic: ['offer', 'cancel'],
+            value: 1,
+          }),
+          rpcEvent({
+            id: '0000000042-0000000002',
+            ledger: 42,
+            topic: ['offer', 'cancel'],
+            value: 2,
+          }),
+        ],
+      ]);
+      const origFetch = global.fetch;
+      global.fetch = fetchMock as never;
+      try {
+        const sync = new IndexerSync(
+          createPrismaMock(),
+          'http://rpc.test',
+          5000,
+          { ledgerSequence: 42, txIndex: 0 },
+          ['C_MKT'],
+        );
+        const events = await (sync as unknown as { fetchEvents(): Promise<SyncEvent[]> }).fetchEvents();
+        expect(events).toHaveLength(2);
+        expect(sync.getCursor().rpcCursor).toBe('0000000042-0000000002');
+      } finally {
+        global.fetch = origFetch;
+      }
     });
   });
 });

@@ -25,7 +25,7 @@ export async function processOfferFilled(
     create: { stellarPub: event.buyer },
   });
 
-  const newFilled = offer.amountFilled + event.amount;
+  const newFilled = Math.min(offer.amount, offer.amountFilled + event.amount);
   const isFullyFilled = newFilled >= offer.amount;
 
   await prisma.offer.update({
@@ -46,8 +46,10 @@ export async function processOfferFilled(
     },
   });
 
-  await prisma.credit.update({
-    where: { id: offer.creditId },
-    data: { ownerId: buyer.id },
-  });
+  if (isFullyFilled) {
+    await prisma.credit.update({
+      where: { id: offer.creditId },
+      data: { ownerId: buyer.id },
+    });
+  }
 }

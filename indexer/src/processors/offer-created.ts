@@ -27,13 +27,17 @@ export async function processOfferCreated(
   });
   if (!credit) return;
 
+  const expiresAtDate = event.expiresAt
+    ? new Date(event.expiresAt < 1e12 ? event.expiresAt * 1000 : event.expiresAt)
+    : null;
+
   await prisma.offer.upsert({
     where: { offerId: event.offerId },
     update: {
       pricePerTonne: event.pricePerTonne,
       amount: event.amount,
       currency: event.currency,
-      expiresAt: event.expiresAt ? new Date(event.expiresAt) : null,
+      expiresAt: expiresAtDate,
       status: 'ACTIVE',
     },
     create: {
@@ -43,7 +47,7 @@ export async function processOfferCreated(
       pricePerTonne: event.pricePerTonne,
       amount: event.amount,
       currency: event.currency,
-      expiresAt: event.expiresAt ? new Date(event.expiresAt) : null,
+      expiresAt: expiresAtDate,
       status: 'ACTIVE',
     },
   });

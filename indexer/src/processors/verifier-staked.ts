@@ -27,7 +27,7 @@ export async function processVerifierStaked(
   await prisma.verifier.update({
     where: { id: verifier.id },
     data: {
-      stake: verifier.stake + event.amount,
+      stake: { increment: event.amount },
     },
   });
 }

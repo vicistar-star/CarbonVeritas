@@ -27,19 +27,25 @@ export async function processCreditRetired(
     create: { stellarPub: event.retiredBy },
   });
 
-  await prisma.retirement.create({
-    data: {
-      creditId: credit.id,
-      retiredById: retirer.id,
-      beneficiary: event.beneficiary,
-      reason: event.reason,
-      accountingPeriod: event.accountingPeriod,
-      tonnesRetired: event.tonnesRetired,
-      txHash: event.txHash,
-      ledgerSequence: event.ledgerSequence,
-      timestamp: new Date(event.timestamp),
-    },
+  const existing = await prisma.retirement.findFirst?.({
+    where: { creditId: credit.id, txHash: event.txHash },
   });
+  if (!existing) {
+    const tsMs = event.timestamp < 1e12 ? event.timestamp * 1000 : event.timestamp;
+    await prisma.retirement.create({
+      data: {
+        creditId: credit.id,
+        retiredById: retirer.id,
+        beneficiary: event.beneficiary,
+        reason: event.reason,
+        accountingPeriod: event.accountingPeriod,
+        tonnesRetired: event.tonnesRetired,
+        txHash: event.txHash,
+        ledgerSequence: event.ledgerSequence,
+        timestamp: new Date(tsMs),
+      },
+    });
+  }
 
   await prisma.credit.update({
     where: { creditId: event.creditId },

@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { scValToNative, xdr } from '@stellar/stellar-sdk';
 import {
   processCreditSubmitted,
   CreditSubmittedEvent,
@@ -54,6 +55,7 @@ export type SyncEvent =
 export interface SyncCursor {
   ledgerSequence: number;
   txIndex: number;
+  rpcCursor?: string;
 }
 
 interface RpcEvent {
@@ -65,8 +67,8 @@ interface RpcEvent {
   txHash?: string;
   txIndex?: number;
   inSuccessfulContractCall?: boolean;
-  topic?: string[];
-  value?: Record<string, unknown>;
+  topic?: unknown[];
+  value?: unknown;
 }
 
 export class IndexerSync {
@@ -161,6 +163,12 @@ export class IndexerSync {
 
   async start(): Promise<void> {
     this.running = true;
+    if (this.cursor.ledgerSequence <= 1 && !this.cursor.rpcCursor) {
+      const latest = await this.fetchLatestLedger();
+      if (latest && latest > 1) {
+        this.cursor = { ledgerSequence: Math.max(1, latest - 100), txIndex: 0 };
+      }
+    }
     console.log(`[Indexer] Starting sync from ledger ${this.cursor.ledgerSequence}`);
     console.log(`[Indexer] RPC: ${this.rpcUrl}`);
 
@@ -171,6 +179,25 @@ export class IndexerSync {
         console.error('[Indexer] Poll error:', (err as Error).message);
       }
       await this.sleep(this.pollIntervalMs);
+    }
+  }
+
+  private async fetchLatestLedger(): Promise<number | null> {
+    try {
+      const response = await fetch(this.rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'getLatestLedger',
+        }),
+      });
+      if (!response.ok) return null;
+      const json = (await response.json()) as { result?: { sequence?: number } };
+      return typeof json.result?.sequence === 'number' ? json.result.sequence : null;
+    } catch {
+      return null;
     }
   }
 
@@ -185,7 +212,18 @@ export class IndexerSync {
     }
   }
 
-  private async fetchEventPage(startLedger: number): Promise<RpcEvent[]> {
+  private async fetchEventPage(
+    startLedger: number,
+    cursor?: string,
+  ): Promise<{ events: RpcEvent[]; cursor?: string }> {
+    const params: Record<string, unknown> = {
+      filters: [{ type: 'contract', contractIds: this.contractIds }],
+      pagination: cursor ? { cursor, limit: PAGE_LIMIT } : { limit: PAGE_LIMIT },
+    };
+    if (!cursor) {
+      params.startLedger = startLedger;
+    }
+
     const response = await fetch(this.rpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -193,26 +231,25 @@ export class IndexerSync {
         jsonrpc: '2.0',
         id: 1,
         method: 'getEvents',
-        params: {
-          startLedger,
-          filters: [{ type: 'contract', contractIds: this.contractIds }],
-          pagination: { limit: PAGE_LIMIT },
-        },
+        params,
       }),
     });
 
     if (!response.ok) {
       console.warn(`[Indexer] RPC returned ${response.status}`);
-      return [];
+      return { events: [] };
     }
 
     const result = await response.json();
     if (result.error) {
       console.warn('[Indexer] RPC error:', result.error);
-      return [];
+      return { events: [] };
     }
 
-    return (result.result?.events ?? []) as RpcEvent[];
+    return {
+      events: (result.result?.events ?? []) as RpcEvent[],
+      cursor: typeof result.result?.cursor === 'string' ? result.result.cursor : undefined,
+    };
   }
 
   private async fetchEvents(): Promise<SyncEvent[]> {
@@ -228,14 +265,17 @@ export class IndexerSync {
 
     const events: SyncEvent[] = [];
     const { ledgerSequence, txIndex } = this.cursor;
-    let seen: SyncCursor = { ledgerSequence, txIndex };
+    let seen: SyncCursor = { ledgerSequence, txIndex, rpcCursor: this.cursor.rpcCursor };
     let startLedger = ledgerSequence;
-    let pageCount = 0;
+    let pageCursor = this.cursor.rpcCursor;
     let drained = false;
     let sawEvents = false;
 
-    for (; pageCount < MAX_PAGES; pageCount++) {
-      const page = await this.fetchEventPage(startLedger);
+    for (let pageCount = 0; pageCount < MAX_PAGES; pageCount++) {
+      const { events: page, cursor: nextCursor } = await this.fetchEventPage(
+        startLedger,
+        pageCursor,
+      );
       if (page.length === 0) {
         drained = true;
         break;
@@ -246,10 +286,14 @@ export class IndexerSync {
 
         const evLedger = Number(rpcEvent.ledger ?? seen.ledgerSequence);
         const evTxIndex = Number(rpcEvent.txIndex ?? 0);
-        if (
-          evLedger < seen.ledgerSequence ||
-          (evLedger === seen.ledgerSequence && evTxIndex <= seen.txIndex)
-        ) {
+        if (!rpcEvent.id) {
+          if (
+            evLedger < seen.ledgerSequence ||
+            (evLedger === seen.ledgerSequence && evTxIndex <= seen.txIndex)
+          ) {
+            continue;
+          }
+        } else if (seen.rpcCursor === rpcEvent.id) {
           continue;
         }
 
@@ -257,12 +301,22 @@ export class IndexerSync {
         const parsed = this.parseRpcEvent(rpcEvent);
         if (parsed) events.push(parsed);
 
-        if (
+        if (rpcEvent.id) {
+          seen = { ledgerSequence: evLedger, txIndex: evTxIndex, rpcCursor: rpcEvent.id };
+        } else if (
           evLedger > seen.ledgerSequence ||
           (evLedger === seen.ledgerSequence && evTxIndex > seen.txIndex)
         ) {
           seen = { ledgerSequence: evLedger, txIndex: evTxIndex };
         }
+      }
+
+      if (nextCursor) {
+        pageCursor = nextCursor;
+        seen.rpcCursor = nextCursor;
+      } else if (page.length > 0 && page[page.length - 1]?.id) {
+        pageCursor = page[page.length - 1].id;
+        seen.rpcCursor = pageCursor;
       }
 
       if (page.length < PAGE_LIMIT) {
@@ -272,7 +326,9 @@ export class IndexerSync {
       startLedger = seen.ledgerSequence;
     }
 
-    if (drained && sawEvents) {
+    if (seen.rpcCursor) {
+      this.cursor = seen;
+    } else if (drained && sawEvents) {
       this.cursor = { ledgerSequence: seen.ledgerSequence + 1, txIndex: 0 };
     } else if (
       seen.ledgerSequence > this.cursor.ledgerSequence ||
@@ -343,13 +399,56 @@ export class IndexerSync {
     return String(v ?? '');
   }
 
+  private decodeScValIfNeeded(v: unknown): unknown {
+    if (typeof v !== 'string') return v;
+    // Soroban RPC base64 XDR ScVal strings always start with 'AAAA' (tag) or similar base64
+    if (!/^[A-Za-z0-9+/=]{8,}$/.test(v) || v.length % 4 !== 0) {
+      return v;
+    }
+    try {
+      const sv = xdr.ScVal.fromXDR(v, 'base64');
+      return scValToNative(sv);
+    } catch {
+      return v;
+    }
+  }
+
+  private normalizeTopicName(topics: unknown[]): string {
+    const t0 = String(topics[0] ?? '');
+    const t1 = topics.length > 1 ? String(topics[1] ?? '') : '';
+    const pair = `${t0}:${t1}`;
+    switch (pair) {
+      case 'credit:submit':
+        return 'credit_submitted';
+      case 'credit:approve':
+        return 'credit_approved';
+      case 'credit:minted':
+        return 'credit_minted';
+      case 'credit:reject':
+        return 'credit_rejected';
+      case 'credit:transfer':
+        return 'credit_transferred';
+      case 'retire:retired':
+        return 'credit_retired';
+      case 'offer:created':
+        return 'offer_created';
+      case 'offer:filled':
+        return 'offer_filled';
+      case 'offer:cancel':
+        return 'offer_cancelled';
+      default:
+        return t0;
+    }
+  }
+
   private parseRpcEvent(rpcEvent: RpcEvent): SyncEvent | null {
     try {
-      const value = rpcEvent.value as Record<string, unknown> | undefined;
-      const topic = (rpcEvent.topic as string[]) ?? [];
-      const topicStr = topic[0] ?? '';
+      const value = this.decodeScValIfNeeded(rpcEvent.value);
+      const rawTopic = Array.isArray(rpcEvent.topic) ? rpcEvent.topic : [];
+      const topic = rawTopic.map((t) => this.decodeScValIfNeeded(t));
+      const topicStr = this.normalizeTopicName(topic);
 
-      if (!value) return null;
+      if (value === undefined || value === null) return null;
 
       switch (topicStr) {
         case 'bridged': {
@@ -468,6 +567,29 @@ export class IndexerSync {
           };
         }
         case 'credit_submitted': {
+          if (Array.isArray(value)) {
+            return {
+              type: 'CreditSubmitted',
+              data: {
+                creditId: this.toNumber(value[0]),
+                issuer: this.toStringValue(value[1]),
+                projectId: '',
+                methodology: '',
+                vintageStart: '',
+                vintageEnd: '',
+                tonnes: 0,
+                geography: '',
+                serialPrefix: '',
+                sdgFlags: 0,
+                permanenceRating: 0,
+                bufferContributionPct: 0,
+                additionalityType: 0,
+                ipfsHash: this.toStringValue(value[2] ?? ''),
+                timestamp: Number(rpcEvent.ledger ?? 0),
+                txHash: String(rpcEvent.txHash ?? ''),
+              },
+            };
+          }
           const v = value as Record<string, unknown>;
           return {
             type: 'CreditSubmitted',
@@ -492,6 +614,18 @@ export class IndexerSync {
           };
         }
         case 'credit_approved': {
+          if (Array.isArray(value)) {
+            return {
+              type: 'CreditApproved',
+              data: {
+                creditId: this.toNumber(value[0]),
+                verifier: this.toStringValue(value[1]),
+                approved: true,
+                timestamp: Number(rpcEvent.ledger ?? 0),
+                txHash: String(rpcEvent.txHash ?? ''),
+              },
+            };
+          }
           const v = value as Record<string, unknown>;
           return {
             type: 'CreditApproved',
@@ -506,6 +640,17 @@ export class IndexerSync {
           };
         }
         case 'credit_minted': {
+          if (typeof value === 'number' || typeof value === 'bigint') {
+            return {
+              type: 'CreditMinted',
+              data: {
+                creditId: Number(value),
+                tokenId: '',
+                timestamp: Number(rpcEvent.ledger ?? 0),
+                txHash: String(rpcEvent.txHash ?? ''),
+              },
+            };
+          }
           const v = value as Record<string, unknown>;
           return {
             type: 'CreditMinted',
@@ -518,6 +663,18 @@ export class IndexerSync {
           };
         }
         case 'credit_rejected': {
+          if (Array.isArray(value)) {
+            return {
+              type: 'CreditRejected',
+              data: {
+                creditId: this.toNumber(value[0]),
+                verifier: this.toStringValue(value[1]),
+                reason: this.toStringValue(value[2] ?? ''),
+                timestamp: Number(rpcEvent.ledger ?? 0),
+                txHash: String(rpcEvent.txHash ?? ''),
+              },
+            };
+          }
           const v = value as Record<string, unknown>;
           return {
             type: 'CreditRejected',
@@ -531,6 +688,18 @@ export class IndexerSync {
           };
         }
         case 'credit_transferred': {
+          if (Array.isArray(value)) {
+            return {
+              type: 'CreditTransferred',
+              data: {
+                creditId: this.toNumber(value[0]),
+                from: this.toStringValue(value[1]),
+                to: this.toStringValue(value[2]),
+                timestamp: Number(rpcEvent.ledger ?? 0),
+                txHash: String(rpcEvent.txHash ?? ''),
+              },
+            };
+          }
           const v = value as Record<string, unknown>;
           return {
             type: 'CreditTransferred',
@@ -561,6 +730,21 @@ export class IndexerSync {
           };
         }
         case 'offer_created': {
+          if (Array.isArray(value)) {
+            return {
+              type: 'OfferCreated',
+              data: {
+                offerId: this.toNumber(value[0]),
+                seller: this.toStringValue(value[1]),
+                creditId: 0,
+                pricePerTonne: 0,
+                amount: 0,
+                currency: 'USDC',
+                timestamp: Number(rpcEvent.ledger ?? 0),
+                txHash: String(rpcEvent.txHash ?? ''),
+              },
+            };
+          }
           const v = value as Record<string, unknown>;
           return {
             type: 'OfferCreated',
@@ -578,6 +762,19 @@ export class IndexerSync {
           };
         }
         case 'offer_filled': {
+          if (Array.isArray(value)) {
+            return {
+              type: 'OfferFilled',
+              data: {
+                offerId: this.toNumber(value[0]),
+                buyer: this.toStringValue(value[1]),
+                amount: this.toNumber(value[2]),
+                totalPrice: 0,
+                timestamp: Number(rpcEvent.ledger ?? 0),
+                txHash: String(rpcEvent.txHash ?? ''),
+              },
+            };
+          }
           const v = value as Record<string, unknown>;
           return {
             type: 'OfferFilled',
@@ -592,6 +789,16 @@ export class IndexerSync {
           };
         }
         case 'offer_cancelled': {
+          if (typeof value === 'number' || typeof value === 'bigint') {
+            return {
+              type: 'OfferCancelled',
+              data: {
+                offerId: Number(value),
+                timestamp: Number(rpcEvent.ledger ?? 0),
+                txHash: String(rpcEvent.txHash ?? ''),
+              },
+            };
+          }
           const v = value as Record<string, unknown>;
           return {
             type: 'OfferCancelled',
@@ -615,7 +822,7 @@ export class IndexerSync {
     this.cursor = { ledgerSequence: 1, txIndex: 0 };
     let totalEvents = 0;
 
-    while (this.running) {
+    for (;;) {
       const events = await this.fetchEvents();
       if (events.length === 0) break;
 

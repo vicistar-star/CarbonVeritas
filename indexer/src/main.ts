@@ -5,7 +5,11 @@ import { contractIds } from './config';
 const DEFAULT_RPC_URL = 'https://soroban-testnet.stellar.org';
 const DEFAULT_PORT = 3001;
 const POLL_INTERVAL_MS = Number(process.env.INDEXER_POLL_INTERVAL_MS ?? '5000');
-const RPC_URL = process.env.STELLAR_RPC_URL ?? DEFAULT_RPC_URL;
+const RPC_URL =
+  process.env.STELLAR_RPC_URL ??
+  process.env.SOROBAN_RPC_URL ??
+  process.env.STELLAR_SOROBAN_RPC ??
+  DEFAULT_RPC_URL;
 const PORT = Number(process.env.INDEXER_PORT ?? DEFAULT_PORT);
 
 async function main(): Promise<void> {
