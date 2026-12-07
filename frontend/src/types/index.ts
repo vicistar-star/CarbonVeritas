@@ -115,14 +115,18 @@ export interface PaginatedResponse<T> {
 export interface MarketplaceStats {
   totalVolume: number;
   vwap: number;
-  openInterest: number;
-  totalListings: number;
+  activeOffers?: number;
+  recentTrades?: number;
+  openInterest?: number;
+  totalListings?: number;
 }
 
 export interface PricePoint {
   date: string;
-  price: number;
+  vwap: number;
+  price?: number;
   volume: number;
+  tradeCount?: number;
 }
 
 export interface ProtocolStats {

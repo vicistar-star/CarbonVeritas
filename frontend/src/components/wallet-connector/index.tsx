@@ -6,7 +6,7 @@ import { Card } from '@/components/ui/card';
 import { Wallet, LogOut, Loader2 } from 'lucide-react';
 
 export function WalletConnector() {
-  const { wallet, isConnecting, connect, disconnect } = useWallet();
+  const { wallet, isConnecting, error, connect, disconnect } = useWallet();
 
   if (isConnecting) {
     return (
@@ -34,9 +34,12 @@ export function WalletConnector() {
   }
 
   return (
-    <Button onClick={connect}>
-      <Wallet className="mr-2 h-4 w-4" />
-      Connect Wallet
-    </Button>
+    <div className="flex flex-col items-end gap-1">
+      <Button onClick={() => void connect().catch(() => {})}>
+        <Wallet className="mr-2 h-4 w-4" />
+        Connect Wallet
+      </Button>
+      {error && <span className="text-xs text-destructive">{error}</span>}
+    </div>
   );
 }

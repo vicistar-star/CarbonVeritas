@@ -39,14 +39,52 @@ export default function RetirePage() {
   useEffect(() => {
     if (retired) {
       getCertificate(retired.creditId)
-        .then((data) => setRetiredCertificate(data as unknown as import('@/types').Certificate))
+        .then((data: Record<string, unknown>) => {
+          const retirements = Array.isArray(data.retirements) ? data.retirements : [];
+          const latest = retirements[0] as Record<string, unknown> | undefined;
+          const creditInfo = (data.credit ?? {}) as Record<string, unknown>;
+          if (!latest) {
+            setRetiredCertificate(null);
+            return;
+          }
+          setRetiredCertificate({
+            id: String(latest.id ?? retired.creditId),
+            certificateHash: String(latest.certificateHash ?? retired.certificateHash ?? ''),
+            txHash: String(latest.txHash ?? ''),
+            metadata: creditInfo,
+            createdAt: String(latest.timestamp ?? new Date().toISOString()),
+            retirement: {
+              id: String(latest.id ?? retired.creditId),
+              creditId: String(creditInfo.creditId ?? retired.creditId),
+              retiredById: String(latest.retiredById ?? wallet?.publicKey ?? ''),
+              reason: String(latest.reason ?? reason),
+              accountingPeriod: String(latest.accountingPeriod ?? accountingPeriod),
+              tonnesRetired: Number(latest.tonnesRetired ?? creditInfo.totalTonnes ?? 0),
+              beneficiary: String(latest.beneficiary ?? ''),
+              timestamp: String(latest.timestamp ?? new Date().toISOString()),
+              txHash: String(latest.txHash ?? ''),
+              ledgerSequence: Number(latest.ledgerSequence ?? 0),
+              certificateHash: String(latest.certificateHash ?? retired.certificateHash ?? ''),
+              credit: {
+                creditId: Number(creditInfo.creditId ?? retired.creditId),
+                projectId: String(creditInfo.projectId ?? ''),
+                methodology: String(creditInfo.methodology ?? ''),
+                geography: String(creditInfo.geography ?? ''),
+                vintageStart: String(creditInfo.vintageStart ?? ''),
+                vintageEnd: String(creditInfo.vintageEnd ?? ''),
+                tonnes: Number(creditInfo.totalTonnes ?? latest.tonnesRetired ?? 0),
+                serialPrefix: String(creditInfo.serialPrefix ?? ''),
+              },
+            },
+          });
+        })
         .catch(() => setRetiredCertificate(null));
     } else {
       setRetiredCertificate(null);
     }
   }, [retired]);
 
-  useEffect(() => {
+  const loadOwnedCredits = () => {
     if (wallet?.isConnected) {
       getOwnedCredits()
         .then((data) => setCredits(data.filter((c) => c.status === 'ACTIVE')))
@@ -55,6 +93,10 @@ export default function RetirePage() {
     } else {
       setLoading(false);
     }
+  };
+
+  useEffect(() => {
+    loadOwnedCredits();
   }, [wallet]);
 
   const toggleCredit = (id: number) => {
@@ -67,14 +109,17 @@ export default function RetirePage() {
   };
 
   const handleRetire = async () => {
-    if (selectedIds.size === 0 || !beneficiary) return;
+    if (selectedIds.size === 0 || !beneficiary.trim() || !reason.trim()) {
+      setError('Beneficiary and reason are required.');
+      return;
+    }
     setRetiring(true);
     setError(null);
     try {
       for (const creditId of Array.from(selectedIds)) {
         const result = await retireCredit(creditId, {
-          beneficiary,
-          reason,
+          beneficiary: beneficiary.trim(),
+          reason: reason.trim(),
           accountingPeriod: accountingPeriod || new Date().toISOString().slice(0, 7),
         });
         setRetired({
@@ -84,6 +129,7 @@ export default function RetirePage() {
       }
       setShowConfirm(false);
       setSelectedIds(new Set());
+      loadOwnedCredits();
     } catch {
       setError('Retirement failed. Please try again.');
     } finally {
@@ -92,7 +138,11 @@ export default function RetirePage() {
   };
 
   const openConfirm = () => {
-    if (selectedIds.size === 0 || !beneficiary) return;
+    if (selectedIds.size === 0 || !beneficiary.trim() || !reason.trim()) {
+      setError('Please select at least one credit and fill in beneficiary and reason.');
+      return;
+    }
+    setError(null);
     setShowConfirm(true);
   };
 
@@ -203,7 +253,7 @@ export default function RetirePage() {
                           }`}
                           onClick={() => toggleCredit(credit.creditId)}
                         >
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                             <input
                               type="checkbox"
                               checked={selectedIds.has(credit.creditId)}
@@ -244,7 +294,7 @@ export default function RetirePage() {
                 />
               </div>
               <div>
-                <label className="text-sm font-medium">Reason</label>
+                <label className="text-sm font-medium">Reason *</label>
                 <Input
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
@@ -270,7 +320,7 @@ export default function RetirePage() {
                 </div>
                 <Button
                   onClick={openConfirm}
-                  disabled={selectedIds.size === 0 || !beneficiary}
+                  disabled={selectedIds.size === 0 || !beneficiary.trim() || !reason.trim()}
                 >
                   <Flame className="h-4 w-4 mr-2" />
                   Retire {selectedIds.size > 1 ? `(${selectedIds.size} credits)` : ''}

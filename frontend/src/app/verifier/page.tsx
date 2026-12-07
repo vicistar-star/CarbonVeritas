@@ -2,7 +2,14 @@
 
 import { useState, useEffect } from 'react';
 import { useWallet } from '@/hooks/use-wallet';
-import { getCredits, getVerifiers, approveCredit, rejectCredit } from '@/lib/api';
+import {
+  getCredits,
+  getVerifiers,
+  approveCredit,
+  rejectCredit,
+  sendVerifierHeartbeat,
+  registerVerifier,
+} from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -89,13 +96,35 @@ export default function VerifierPage() {
   };
 
   const handleHeartbeat = async () => {
+    const current = verifiers.find(
+      (v) => v.user?.stellarPub === wallet?.publicKey,
+    );
+    if (!current) {
+      setError('Register as a verifier before sending a heartbeat.');
+      return;
+    }
     setHeartbeatLoading(true);
+    setError(null);
     try {
-      await fetch('/api/verifiers/heartbeat', { method: 'POST' });
+      await sendVerifierHeartbeat(current.id);
+      fetchData();
     } catch {
-      // Silently handle
+      setError('Failed to send heartbeat.');
     } finally {
       setHeartbeatLoading(false);
+    }
+  };
+
+  const handleRegisterVerifier = async () => {
+    setActionLoading(true);
+    setError(null);
+    try {
+      await registerVerifier(1000);
+      fetchData();
+    } catch {
+      setError('Failed to register as verifier.');
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -139,11 +168,21 @@ export default function VerifierPage() {
             Review and verify carbon credit submissions.
           </p>
         </div>
-        <Button
-          variant="outline"
-          onClick={handleHeartbeat}
-          disabled={heartbeatLoading}
-        >
+        <div className="flex items-center gap-2">
+          {!isVerifier && (
+            <Button
+              onClick={handleRegisterVerifier}
+              disabled={actionLoading}
+            >
+              <Shield className="h-4 w-4 mr-2" />
+              Register as Verifier
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            onClick={handleHeartbeat}
+            disabled={heartbeatLoading}
+          >
           {heartbeatLoading ? (
             <Loader2 className="h-4 w-4 animate-spin mr-2" />
           ) : (
@@ -151,6 +190,7 @@ export default function VerifierPage() {
           )}
           Heartbeat
         </Button>
+        </div>
       </div>
 
       {error && (
@@ -290,7 +330,7 @@ export default function VerifierPage() {
                       </div>
                       <div>
                         <span className="text-muted-foreground text-xs">Permanence</span>
-                        <p className="mt-0.5">{credit.permanenceRating}/10</p>
+                        <p className="mt-0.5">{credit.permanenceRating}/100</p>
                       </div>
                       <div>
                         <span className="text-muted-foreground text-xs">Buffer Contribution</span>
@@ -386,7 +426,7 @@ export default function VerifierPage() {
                     <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground mt-2 pt-2 border-t">
                       <div className="flex items-center gap-1">
                         <CheckCircle className="h-3 w-3 text-green-500" />
-                        <span>{v.reputation} approvals</span>
+                        <span>{v.reputation} rep</span>
                       </div>
                       <div className="flex items-center gap-1">
                         <Heart className={`h-3 w-3 ${v.heartbeatAt ? 'text-green-500' : 'text-muted-foreground'}`} />

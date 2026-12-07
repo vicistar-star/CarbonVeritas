@@ -8,9 +8,18 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { TableSkeleton } from '@/components/loading-skeleton';
-import { getCredits } from '@/lib/api';
+import { getCredits, issueCredit } from '@/lib/api';
+import { useWallet } from '@/hooks/use-wallet';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog';
 import type { Credit } from '@/types';
-import { Search, MapPin, Calendar, Filter } from 'lucide-react';
+import { Search, MapPin, Calendar, Filter, Plus, Loader2 } from 'lucide-react';
 
 const statusColors: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
   PENDING: 'outline',
@@ -20,13 +29,49 @@ const statusColors: Record<string, 'default' | 'secondary' | 'destructive' | 'ou
 };
 
 export default function CreditsPage() {
+  const { wallet } = useWallet();
   const [credits, setCredits] = useState<Credit[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [searchTerm, setSearchTerm] = useState('');
+  const [showIssueDialog, setShowIssueDialog] = useState(false);
+  const [issuing, setIssuing] = useState(false);
+  const [issueError, setIssueError] = useState<string | null>(null);
+  const [projectId, setProjectId] = useState('');
+  const [methodology, setMethodology] = useState('VCS:VM0007');
+  const [vintageStart, setVintageStart] = useState('2024-01-01');
+  const [vintageEnd, setVintageEnd] = useState('2024-12-31');
+  const [tonnes, setTonnes] = useState('1000');
+  const [geography, setGeography] = useState('BR');
   const limit = 12;
+
+  const handleIssueCredit = async () => {
+    if (!projectId.trim() || !methodology.trim() || !tonnes || !geography.trim()) {
+      setIssueError('All required fields must be filled.');
+      return;
+    }
+    setIssuing(true);
+    setIssueError(null);
+    try {
+      await issueCredit({
+        projectId: projectId.trim(),
+        methodology: methodology.trim(),
+        vintageStart,
+        vintageEnd,
+        tonnes: Number(tonnes),
+        geography: geography.trim().toUpperCase(),
+      });
+      setShowIssueDialog(false);
+      setProjectId('');
+      fetchCredits();
+    } catch {
+      setIssueError('Failed to submit credit. Ensure your wallet is connected.');
+    } finally {
+      setIssuing(false);
+    }
+  };
 
   const fetchCredits = useCallback(async () => {
     setLoading(true);
@@ -87,6 +132,12 @@ export default function CreditsPage() {
               <SelectItem value="REJECTED">Rejected</SelectItem>
             </SelectContent>
           </Select>
+          {wallet?.isConnected && (
+            <Button onClick={() => setShowIssueDialog(true)}>
+              <Plus className="h-4 w-4 mr-1" />
+              Issue Credit
+            </Button>
+          )}
         </div>
       </div>
 
@@ -160,6 +211,91 @@ export default function CreditsPage() {
           </div>
         </>
       )}
+
+      <Dialog open={showIssueDialog} onOpenChange={setShowIssueDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Submit Carbon Credit</DialogTitle>
+            <DialogDescription>
+              Submit a new carbon credit batch for verifier review and minting.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div>
+              <label className="text-sm font-medium">Project ID *</label>
+              <Input
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                placeholder="e.g. AMZ-REF-001"
+                className="mt-1"
+              />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Methodology *</label>
+              <Input
+                value={methodology}
+                onChange={(e) => setMethodology(e.target.value)}
+                placeholder="e.g. VCS:VM0007"
+                className="mt-1"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-sm font-medium">Vintage Start *</label>
+                <Input
+                  type="date"
+                  value={vintageStart}
+                  onChange={(e) => setVintageStart(e.target.value)}
+                  className="mt-1"
+                />
+              </div>
+              <div>
+                <label className="text-sm font-medium">Vintage End *</label>
+                <Input
+                  type="date"
+                  value={vintageEnd}
+                  onChange={(e) => setVintageEnd(e.target.value)}
+                  className="mt-1"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-sm font-medium">Tonnes CO2e *</label>
+                <Input
+                  type="number"
+                  min={1}
+                  value={tonnes}
+                  onChange={(e) => setTonnes(e.target.value)}
+                  className="mt-1"
+                />
+              </div>
+              <div>
+                <label className="text-sm font-medium">Country (ISO-2) *</label>
+                <Input
+                  maxLength={2}
+                  value={geography}
+                  onChange={(e) => setGeography(e.target.value)}
+                  placeholder="BR"
+                  className="mt-1"
+                />
+              </div>
+            </div>
+            {issueError && (
+              <p className="text-sm text-destructive">{issueError}</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowIssueDialog(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleIssueCredit} disabled={issuing}>
+              {issuing && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Submit Credit
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

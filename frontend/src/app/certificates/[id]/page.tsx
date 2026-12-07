@@ -48,9 +48,12 @@ export default function CertificateVerificationPage() {
     setVerificationResult(null);
     try {
       const result = await verifyCertificate(certificate.certificateHash);
+      const isValid = Boolean(result?.valid);
       setVerificationResult({
-        valid: true,
-        message: 'Certificate hash verified on-chain. The retirement is recorded on the Stellar blockchain.',
+        valid: isValid,
+        message: isValid
+          ? 'Certificate hash verified on-chain. The retirement is recorded on the Stellar blockchain.'
+          : 'Verification failed. The certificate hash could not be found on-chain.',
       });
     } catch {
       setVerificationResult({
@@ -241,7 +244,9 @@ export default function CertificateVerificationPage() {
               <CardContent className="space-y-3">
                 <Button variant="outline" className="w-full" asChild>
                   <a
-                    href={`https://stellar.expert/explorer/testnet/tx/${retirement?.txHash || certificate.txHash}`}
+                    href={`https://stellar.expert/explorer/${
+                      process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'mainnet' ? 'public' : 'testnet'
+                    }/tx/${retirement?.txHash || certificate.txHash}`}
                     target="_blank"
                     rel="noreferrer"
                   >

@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PageSkeleton } from '@/components/loading-skeleton';
 import { getCredit } from '@/lib/api';
+import { ProvenanceGraph } from '@/components/provenance-graph';
 import type { Credit } from '@/types';
 import {
   MapPin, Calendar, Hash, User, FileText, Shield, ArrowLeft,
@@ -190,6 +191,15 @@ export default function CreditDetailPage() {
                   <span>{new Date(credit.createdAt).toLocaleDateString()}</span>
                 </div>
               </div>
+            </CardContent>
+          </Card>
+
+          <Card className="mt-6">
+            <CardHeader>
+              <CardTitle className="text-lg">Provenance Timeline</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ProvenanceGraph creditId={credit.creditId} />
             </CardContent>
           </Card>
         </div>

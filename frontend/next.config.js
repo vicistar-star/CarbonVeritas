@@ -2,7 +2,12 @@
 const nextConfig = {
   output: 'standalone',
   images: {
-    domains: ['carbonveritas.io'],
+    remotePatterns: [
+      {
+        protocol: 'https',
+        hostname: 'carbonveritas.io',
+      },
+    ],
   },
 };
 

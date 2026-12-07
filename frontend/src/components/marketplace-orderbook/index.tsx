@@ -38,8 +38,12 @@ export function MarketplaceOrderbook() {
   const fetchListings = useCallback(async () => {
     try {
       const filters: Record<string, string> = {};
-      if (methodologyFilter) filters.methodology = methodologyFilter;
-      if (geographyFilter) filters.geography = geographyFilter;
+      if (methodologyFilter && methodologyFilter !== 'all') {
+        filters.methodology = methodologyFilter;
+      }
+      if (geographyFilter && geographyFilter !== 'all') {
+        filters.geography = geographyFilter;
+      }
       const res = await getListings(filters);
       setOffers(res.data);
       setError(null);
@@ -153,6 +157,13 @@ export function MarketplaceOrderbook() {
           </Button>
         </div>
       </div>
+
+      {error && (
+        <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
       {offers.length === 0 ? (
         <Card>

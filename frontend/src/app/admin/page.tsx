@@ -10,6 +10,9 @@ import {
   getAdminContracts,
   publishRegistryRoot,
   configureRevenueSplit,
+  slashVerifier as slashVerifierApi,
+  addAdminVerifier,
+  removeAdminVerifier,
 } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -61,6 +64,9 @@ export default function AdminPage() {
   const [slashVerifier, setSlashVerifier] = useState<Verifier | null>(null);
   const [slashAmount, setSlashAmount] = useState('');
   const [slashing, setSlashing] = useState(false);
+  const [newVerifierAddress, setNewVerifierAddress] = useState('');
+  const [managingVerifier, setManagingVerifier] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   // Revenue split
   const [projectId, setProjectId] = useState('PRJ-001');
@@ -74,12 +80,16 @@ export default function AdminPage() {
   const [registries, setRegistries] = useState<Array<{ name: string; code: string; root: string }>>([
     { name: 'Verra', code: 'VERRA', root: '' },
     { name: 'Gold Standard', code: 'GOLD_STANDARD', root: '' },
+    { name: 'American Carbon Registry', code: 'ACR', root: '' },
+    { name: 'Climate Action Reserve', code: 'CAR', root: '' },
+    { name: 'Puro.earth', code: 'PURO', root: '' },
+    { name: 'Isometric', code: 'ISOMETRIC', root: '' },
   ]);
   const [rootBlockHeight, setRootBlockHeight] = useState('');
 
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadAdminData = () => {
     Promise.allSettled([
       getVerifiers(),
       getProtocolConfig(),
@@ -99,11 +109,16 @@ export default function AdminPage() {
       if (ct.status === 'fulfilled') setContracts(ct.value);
       setLoading(false);
     });
-  }, []);
+  };
+
+  useEffect(() => {
+    loadAdminData();
+  }, [wallet?.isConnected]);
 
   const handleSaveConfig = async () => {
     setConfigSaving(true);
     setError(null);
+    setStatusMessage(null);
     try {
       const updated = await updateProtocolConfig({
         verifierThreshold: Number(threshold),
@@ -114,6 +129,8 @@ export default function AdminPage() {
       });
       if (!updated) {
         setError('Failed to update protocol config on-chain.');
+      } else {
+        setStatusMessage('Protocol configuration saved.');
       }
     } catch (err) {
       console.error(err);
@@ -127,15 +144,53 @@ export default function AdminPage() {
     if (!slashVerifier || !slashAmount) return;
     setSlashing(true);
     setError(null);
+    setStatusMessage(null);
     try {
-      await new Promise((r) => setTimeout(r, 500));
-      // In production: call API to slash verifier
+      await slashVerifierApi(
+        slashVerifier.user?.stellarPub ?? slashVerifier.userId,
+        Number(slashAmount),
+        'Admin slash',
+      );
       setShowSlashDialog(false);
       setSlashAmount('');
-    } catch {
-      setError('Failed to slash verifier.');
+      setStatusMessage('Verifier slashed successfully.');
+      loadAdminData();
+    } catch (err) {
+      setError((err as Error).message || 'Failed to slash verifier.');
     } finally {
       setSlashing(false);
+    }
+  };
+
+  const handleAddVerifier = async () => {
+    if (!newVerifierAddress.trim()) return;
+    setManagingVerifier(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      await addAdminVerifier(newVerifierAddress.trim());
+      setNewVerifierAddress('');
+      setStatusMessage('Verifier added.');
+      loadAdminData();
+    } catch (err) {
+      setError((err as Error).message || 'Failed to add verifier.');
+    } finally {
+      setManagingVerifier(false);
+    }
+  };
+
+  const handleRemoveVerifier = async (address: string) => {
+    setManagingVerifier(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      await removeAdminVerifier(address);
+      setStatusMessage('Verifier removed.');
+      loadAdminData();
+    } catch (err) {
+      setError((err as Error).message || 'Failed to remove verifier.');
+    } finally {
+      setManagingVerifier(false);
     }
   };
 
@@ -189,20 +244,27 @@ export default function AdminPage() {
 
   const handleUpdateRoot = async () => {
     setError(null);
+    setStatusMessage(null);
     try {
       const updates = registries.filter((r) => r.root.trim());
       if (updates.length === 0) {
         setError('Enter at least one merkle root.');
         return;
       }
+      const blockHeight = Number(rootBlockHeight);
+      if (!Number.isFinite(blockHeight) || blockHeight <= 0) {
+        setError('Enter a valid positive block height.');
+        return;
+      }
       for (const r of updates) {
         await publishRegistryRoot(r.code, {
           root: r.root.trim(),
-          blockHeight: Number(rootBlockHeight),
+          blockHeight,
         });
       }
       setRegistries((prev) => prev.map((r) => ({ ...r, root: '' })));
       setRootBlockHeight('');
+      setStatusMessage('Registry root(s) updated.');
     } catch (err) {
       setError(`Failed to update registry root: ${(err as Error).message}`);
     }
@@ -337,6 +399,9 @@ export default function AdminPage() {
               <div className="text-sm text-muted-foreground">
                 Admin: <span className="font-mono text-xs">{config?.admin ?? 'n/a'}</span>
               </div>
+              {statusMessage && (
+                <p className="text-sm text-emerald-600 dark:text-emerald-400">{statusMessage}</p>
+              )}
               <Button onClick={handleSaveConfig} disabled={configSaving}>
                 {configSaving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                 Save Configuration
@@ -421,9 +486,30 @@ export default function AdminPage() {
         <TabsContent value="verifiers" className="space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle>Verifier Management</CardTitle>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <CardTitle>Verifier Management</CardTitle>
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={newVerifierAddress}
+                    onChange={(e) => setNewVerifierAddress(e.target.value)}
+                    placeholder="G... Stellar public key"
+                    className="w-64 font-mono text-xs"
+                  />
+                  <Button
+                    size="sm"
+                    onClick={handleAddVerifier}
+                    disabled={managingVerifier || !newVerifierAddress.trim()}
+                  >
+                    <Plus className="h-3 w-3 mr-1" />
+                    Add Verifier
+                  </Button>
+                </div>
+              </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-4">
+              {statusMessage && (
+                <p className="text-sm text-emerald-600 dark:text-emerald-400">{statusMessage}</p>
+              )}
               {verifiers.length === 0 ? (
                 <div className="text-center py-8 text-muted-foreground">
                   <Shield className="h-8 w-8 mx-auto mb-2" />
@@ -459,18 +545,32 @@ export default function AdminPage() {
                           </td>
                           <td className="px-4 py-3 text-right">{v.reputation}</td>
                           <td className="px-4 py-3 text-center">
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              className="h-8"
-                              onClick={() => {
-                                setSlashVerifier(v);
-                                setShowSlashDialog(true);
-                              }}
-                            >
-                              <Slash className="h-3 w-3 mr-1" />
-                              Slash
-                            </Button>
+                            <div className="flex items-center justify-center gap-2">
+                              <Button
+                                variant="destructive"
+                                size="sm"
+                                className="h-8"
+                                onClick={() => {
+                                  setSlashVerifier(v);
+                                  setShowSlashDialog(true);
+                                }}
+                              >
+                                <Slash className="h-3 w-3 mr-1" />
+                                Slash
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-8"
+                                disabled={managingVerifier}
+                                onClick={() =>
+                                  handleRemoveVerifier(v.user?.stellarPub ?? v.userId)
+                                }
+                              >
+                                <Trash2 className="h-3 w-3 mr-1" />
+                                Remove
+                              </Button>
+                            </div>
                           </td>
                         </tr>
                       ))}

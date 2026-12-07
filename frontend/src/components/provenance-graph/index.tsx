@@ -13,11 +13,16 @@ interface ProvenanceEvent {
 }
 
 const eventConfig: Record<string, { icon: typeof CheckCircle; color: string; label: string }> = {
+  ISSUANCE: { icon: Send, color: 'text-blue-500', label: 'Issued' },
   SUBMITTED: { icon: Send, color: 'text-blue-500', label: 'Issued' },
+  APPROVAL: { icon: CheckCircle, color: 'text-green-500', label: 'Approved' },
   APPROVED: { icon: CheckCircle, color: 'text-green-500', label: 'Approved' },
+  REJECTION: { icon: XCircle, color: 'text-red-500', label: 'Rejected' },
   REJECTED: { icon: XCircle, color: 'text-red-500', label: 'Rejected' },
   MINTED: { icon: CheckCircle, color: 'text-emerald-500', label: 'Minted' },
+  TRADE: { icon: ArrowRight, color: 'text-purple-500', label: 'Traded' },
   TRANSFERRED: { icon: ArrowRight, color: 'text-purple-500', label: 'Transferred' },
+  RETIREMENT: { icon: RotateCcw, color: 'text-orange-500', label: 'Retired' },
   RETIRED: { icon: RotateCcw, color: 'text-orange-500', label: 'Retired' },
 };
 

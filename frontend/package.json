@@ -3,8 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -p 3001",
     "build": "next build",
+    "start": "next start -p 3001",
     "lint": "next lint",
     "test": "playwright test",
     "test:coverage": "playwright test"
@@ -15,7 +16,6 @@
     "@radix-ui/react-slot": "^1.2.5",
     "@radix-ui/react-tabs": "^1.1.14",
     "@stellar/freighter-api": "^6.0.1",
-    "@types/recharts": "^1.8.29",
     "autoprefixer": "^10.5.0",
     "axios": "^1.17.0",
     "class-variance-authority": "^0.7.1",

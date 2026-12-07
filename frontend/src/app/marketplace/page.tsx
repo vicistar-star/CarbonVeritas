@@ -44,11 +44,17 @@ export default function MarketplacePage() {
   const [priceRange, setPriceRange] = useState<'30d' | '90d' | '1y'>('30d');
   const [chartLoading, setChartLoading] = useState(true);
 
-  useEffect(() => {
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const loadStats = () => {
     getMarketplaceStats()
       .then(setStats)
       .catch(() => {})
       .finally(() => setStatsLoading(false));
+  };
+
+  useEffect(() => {
+    loadStats();
   }, []);
 
   useEffect(() => {
@@ -85,6 +91,8 @@ export default function MarketplacePage() {
       setSelectedCreditId('');
       setPrice('');
       setAmount('');
+      setRefreshKey((k) => k + 1);
+      loadStats();
     } catch {
       setError('Failed to create offer. Please try again.');
     } finally {
@@ -92,28 +100,31 @@ export default function MarketplacePage() {
     }
   };
 
+  const openInterestValue = stats?.openInterest ?? stats?.activeOffers ?? 0;
+  const activeListingsValue = stats?.totalListings ?? stats?.activeOffers ?? 0;
+
   const statCards = [
     {
       title: 'Total Volume',
-      value: stats ? `${stats.totalVolume.toLocaleString()} USDC` : '-',
+      value: stats ? `${Number(stats.totalVolume ?? 0).toLocaleString()} USDC` : '-',
       icon: TrendingUp,
       color: 'text-green-500',
     },
     {
       title: 'VWAP',
-      value: stats ? `${stats.vwap.toFixed(2)} USDC` : '-',
+      value: stats ? `${Number(stats.vwap ?? 0).toFixed(2)} USDC` : '-',
       icon: BarChart3,
       color: 'text-blue-500',
     },
     {
-      title: 'Open Interest',
-      value: stats ? `${stats.openInterest.toLocaleString()} tCO₂` : '-',
+      title: 'Active Offers',
+      value: stats ? `${Number(openInterestValue).toLocaleString()}` : '-',
       icon: PieChart,
       color: 'text-purple-500',
     },
     {
       title: 'Active Listings',
-      value: stats ? String(stats.totalListings) : '-',
+      value: stats ? String(activeListingsValue) : '-',
       icon: TrendingDown,
       color: 'text-orange-500',
     },
@@ -230,7 +241,7 @@ export default function MarketplacePage() {
                   />
                   <Area
                     type="monotone"
-                    dataKey="price"
+                    dataKey="vwap"
                     stroke="hsl(142, 76%, 36%)"
                     fill="url(#priceGradient)"
                     strokeWidth={2}
@@ -247,7 +258,7 @@ export default function MarketplacePage() {
           <CardTitle>Order Book</CardTitle>
         </CardHeader>
         <CardContent>
-          <MarketplaceOrderbook />
+          <MarketplaceOrderbook key={refreshKey} />
         </CardContent>
       </Card>
 

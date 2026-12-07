@@ -226,6 +226,7 @@ export default function PortfolioPage() {
                     <th className="text-right px-4 py-3 font-medium text-muted-foreground">Filled</th>
                     <th className="text-left px-4 py-3 font-medium text-muted-foreground">Status</th>
                     <th className="text-left px-4 py-3 font-medium text-muted-foreground">Created</th>
+                    <th className="text-right px-4 py-3 font-medium text-muted-foreground">Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -258,6 +259,25 @@ export default function PortfolioPage() {
                       <td className="px-4 py-3 text-xs text-muted-foreground">
                         {new Date(offer.createdAt).toLocaleDateString()}
                       </td>
+                      <td className="px-4 py-3 text-right">
+                        {offer.status === 'ACTIVE' && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={async () => {
+                              const { cancelOffer } = await import('@/lib/api');
+                              await cancelOffer(offer.offerId);
+                              setOffers((prev) =>
+                                prev.map((o) =>
+                                  o.offerId === offer.offerId ? { ...o, status: 'CANCELLED' } : o,
+                                ),
+                              );
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -285,7 +305,7 @@ export default function PortfolioPage() {
                         {new Date(cert.createdAt).toLocaleDateString()}
                       </Badge>
                     </div>
-                    {cert.retirement && (
+                    {cert.retirement ? (
                       <div className="space-y-1 text-sm">
                         <p>
                           <span className="text-muted-foreground">Credit:</span>{' '}
@@ -304,7 +324,30 @@ export default function PortfolioPage() {
                           {cert.retirement.beneficiary}
                         </p>
                       </div>
-                    )}
+                    ) : cert.metadata ? (
+                      <div className="space-y-1 text-sm">
+                        <p>
+                          <span className="text-muted-foreground">Project:</span>{' '}
+                          {String((cert.metadata as Record<string, unknown>).projectId ?? 'N/A')}
+                        </p>
+                        <p>
+                          <span className="text-muted-foreground">Methodology:</span>{' '}
+                          {String((cert.metadata as Record<string, unknown>).methodology ?? 'N/A')}
+                        </p>
+                        <p>
+                          <span className="text-muted-foreground">Tonnes:</span>{' '}
+                          {String(
+                            (cert.metadata as Record<string, unknown>).tonnes ??
+                              (cert.metadata as Record<string, unknown>).tonnesRetired ??
+                              0,
+                          )}
+                        </p>
+                        <p>
+                          <span className="text-muted-foreground">Beneficiary:</span>{' '}
+                          {String((cert.metadata as Record<string, unknown>).beneficiary ?? 'N/A')}
+                        </p>
+                      </div>
+                    ) : null}
                     {cert.certificateHash && (
                       <p className="text-xs text-muted-foreground mt-2 font-mono truncate">
                         {cert.certificateHash.slice(0, 24)}...

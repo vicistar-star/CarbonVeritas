@@ -11,7 +11,8 @@ interface CertificatePreviewProps {
 }
 
 export function CertificatePreview({ certificate }: CertificatePreviewProps) {
-  const certUrl = certificate.pdfUrl ?? '';
+  const apiBase = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
+  const certUrl = certificate.pdfUrl || `${apiBase}/certificates/${certificate.id}/pdf`;
   const shareUrl = typeof window !== 'undefined'
     ? `${window.location.origin}/certificates/${certificate.id}`
     : '';

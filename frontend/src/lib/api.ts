@@ -34,6 +34,11 @@ function getToken(): string | null {
   return localStorage.getItem('auth_token');
 }
 
+function getRefreshToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem('refresh_token');
+}
+
 function createApiClient(): AxiosInstance {
   const baseURL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
 
@@ -51,6 +56,39 @@ function createApiClient(): AxiosInstance {
     return config;
   });
 
+  client.interceptors.response.use(
+    (response) => response,
+    async (error) => {
+      const original = error?.config as
+        | (InternalAxiosRequestConfig & { _retry?: boolean })
+        | undefined;
+      if (
+        error?.response?.status === 401 &&
+        original &&
+        !original._retry &&
+        !original.url?.includes('/auth/')
+      ) {
+        const refreshToken = getRefreshToken();
+        if (refreshToken) {
+          original._retry = true;
+          try {
+            const refreshRes = await axios.post<{ accessToken: string }>(
+              `${baseURL}/auth/refresh`,
+              { refreshToken },
+            );
+            setAuthToken(refreshRes.data.accessToken);
+            original.headers.Authorization = `Bearer ${refreshRes.data.accessToken}`;
+            return client(original);
+          } catch {
+            setAuthToken(null);
+            setRefreshToken(null);
+          }
+        }
+      }
+      return Promise.reject(error);
+    },
+  );
+
   return client;
 }
 
@@ -62,10 +100,20 @@ export function getApi(): AxiosInstance {
 }
 
 export function setAuthToken(token: string | null) {
+  if (typeof window === 'undefined') return;
   if (token) {
     localStorage.setItem('auth_token', token);
   } else {
     localStorage.removeItem('auth_token');
+  }
+}
+
+export function setRefreshToken(token: string | null) {
+  if (typeof window === 'undefined') return;
+  if (token) {
+    localStorage.setItem('refresh_token', token);
+  } else {
+    localStorage.removeItem('refresh_token');
   }
 }
 
@@ -149,6 +197,19 @@ export async function removeAdminVerifier(address: string): Promise<Record<strin
   return res.data;
 }
 
+export async function slashVerifier(
+  wallet: string,
+  amount: number,
+  reason?: string,
+): Promise<Record<string, unknown>> {
+  const res = await getApi().post('/admin/verifiers/slash', {
+    address: wallet,
+    amount,
+    reason,
+  });
+  return res.data;
+}
+
 export async function getSystemStatus(): Promise<SystemStatus> {
   const res = await getApi().get('/admin/system');
   return res.data;
@@ -216,6 +277,11 @@ export async function cancelOffer(offerId: number): Promise<Record<string, unkno
   return res.data;
 }
 
+export async function getMarketplaceHistory(): Promise<Trade[]> {
+  const res = await getApi().get('/marketplace/history');
+  return res.data;
+}
+
 // Retirement
 export async function retireCredit(
   creditId: number,
@@ -250,14 +316,26 @@ export async function verifyCertificate(hash: string): Promise<Record<string, un
   return res.data;
 }
 
+export async function batchCertificates(
+  creditIds: number[],
+): Promise<Record<string, unknown>> {
+  const res = await getApi().post('/certificates/batch', { creditIds });
+  return res.data;
+}
+
 // Verifiers
 export async function getVerifiers(): Promise<Verifier[]> {
   const res = await getApi().get('/verifiers');
   return res.data;
 }
 
-export async function registerVerifier(): Promise<Record<string, unknown>> {
-  const res = await getApi().post('/verifiers/register');
+export async function registerVerifier(stake = 1000): Promise<Record<string, unknown>> {
+  const res = await getApi().post('/verifiers/register', { stake });
+  return res.data;
+}
+
+export async function sendVerifierHeartbeat(id: string): Promise<Record<string, unknown>> {
+  const res = await getApi().post(`/verifiers/${id}/heartbeat`);
   return res.data;
 }
 
@@ -266,7 +344,17 @@ export async function getPriceHistory(
   range: '30d' | '90d' | '1y' = '30d',
 ): Promise<{ data: import('@/types').PricePoint[] }> {
   const res = await getApi().get('/marketplace/price-history', { params: { range } });
-  return res.data;
+  const raw = res.data;
+  const rows = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
+  return {
+    data: rows.map((p: Record<string, unknown>) => ({
+      date: String(p.date ?? ''),
+      vwap: Number(p.vwap ?? p.price ?? 0),
+      price: Number(p.vwap ?? p.price ?? 0),
+      volume: Number(p.volume ?? 0),
+      tradeCount: p.tradeCount !== undefined ? Number(p.tradeCount) : undefined,
+    })),
+  };
 }
 
 // Reporting
@@ -337,21 +425,42 @@ export async function publishRegistryRoot(
 
 // Protocol Stats
 export async function getProtocolStats(): Promise<ProtocolStats> {
-  const [creditsRes, verifiersRes] = await Promise.allSettled([
-    getApi().get('/credits?limit=1'),
-    getApi().get('/verifiers'),
-  ]);
+  const [creditsRes, retiredRes, verifiersRes, marketStatsRes] =
+    await Promise.allSettled([
+      getApi().get('/credits?limit=1'),
+      getApi().get('/credits?status=RETIRED&limit=100'),
+      getApi().get('/verifiers'),
+      getApi().get('/marketplace/stats'),
+    ]);
 
   const totalCredits =
-    creditsRes.status === 'fulfilled' ? creditsRes.value.data.meta.total : 0;
+    creditsRes.status === 'fulfilled' ? creditsRes.value.data?.meta?.total ?? 0 : 0;
+  const retiredCredits =
+    retiredRes.status === 'fulfilled' ? retiredRes.value.data?.data ?? [] : [];
+  const totalTonnesRetired = Array.isArray(retiredCredits)
+    ? retiredCredits.reduce(
+        (sum: number, c: { tonnes?: number }) => sum + Number(c.tonnes ?? 0),
+        0,
+      )
+    : 0;
   const verifiers =
-    verifiersRes.status === 'fulfilled' ? verifiersRes.value.data.length : 0;
+    verifiersRes.status === 'fulfilled' && Array.isArray(verifiersRes.value.data)
+      ? verifiersRes.value.data.length
+      : 0;
+  const totalOffers =
+    marketStatsRes.status === 'fulfilled'
+      ? Number(
+          marketStatsRes.value.data?.activeOffers ??
+            marketStatsRes.value.data?.totalListings ??
+            0,
+        )
+      : 0;
 
   return {
     totalCredits,
-    totalTonnesRetired: 0,
+    totalTonnesRetired,
     activeVerifiers: verifiers,
-    totalOffers: 0,
+    totalOffers,
   };
 }
 

@@ -63,8 +63,13 @@ export default function ReportingPage() {
   }, [wallet, year, loadReport]);
 
   const downloadCsv = async () => {
-    const csv = await downloadScope3Csv(year === 'all' ? undefined : Number(year));
-    triggerDownload(csv, `scope3-${year}.csv`, 'text/csv;charset=utf-8');
+    try {
+      setError(null);
+      const csv = await downloadScope3Csv(year === 'all' ? undefined : Number(year));
+      triggerDownload(csv, `scope3-${year}.csv`, 'text/csv;charset=utf-8');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to download Scope 3 CSV');
+    }
   };
 
   const downloadJson = () => {
