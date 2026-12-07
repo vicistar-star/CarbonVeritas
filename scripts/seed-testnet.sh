@@ -5,18 +5,23 @@ set -euo pipefail
 # Creates sample data for development and testing
 
 API_URL="${API_URL:-http://localhost:3000}"
+AUTH_TOKEN="${CV_AUTH_TOKEN:-}"
+if [ -z "$AUTH_TOKEN" ]; then
+  echo "ERROR: CV_AUTH_TOKEN is required to seed protected endpoints."
+  echo "Obtain one with: node cli/dist/index.mjs auth login --secret <S...>"
+  exit 1
+fi
+AUTH_HEADER="Authorization: Bearer $AUTH_TOKEN"
 echo "Seeding CarbonVeritas testnet data via $API_URL"
 
 # ── Create verifiers ──────────────────────────────────────
 echo ""
-echo "Creating verifiers..."
-
-for i in 1 2 3; do
-  curl -s -X POST "$API_URL/verifiers/register" \
-    -H "Content-Type: application/json" \
-    -d "{\"wallet\": \"G_VERIFIER_${i}_PLACEHOLDER\"}" \
-    || echo "  ⚠ Verifier $i registration skipped"
-done
+echo "Registering verifier..."
+curl -sf -X POST "$API_URL/verifiers/register" \
+  -H "Content-Type: application/json" \
+  -H "$AUTH_HEADER" \
+  -d '{"stake": 1000}' \
+  || echo "  ⚠ Verifier registration skipped"
 
 # ── Create sample credits ─────────────────────────────────
 echo ""
@@ -81,8 +86,9 @@ CREDITS='[
 ]'
 
 echo "$CREDITS" | jq -c '.[]' | while read -r credit; do
-  curl -s -X POST "$API_URL/credits/issue" \
+  curl -sf -X POST "$API_URL/credits/issue" \
     -H "Content-Type: application/json" \
+    -H "$AUTH_HEADER" \
     -d "$credit" \
     || echo "  ⚠ Credit issue skipped"
 done
@@ -98,8 +104,9 @@ LISTINGS='[
 ]'
 
 echo "$LISTINGS" | jq -c '.[]' | while read -r listing; do
-  curl -s -X POST "$API_URL/marketplace/offer" \
+  curl -sf -X POST "$API_URL/marketplace/offer" \
     -H "Content-Type: application/json" \
+    -H "$AUTH_HEADER" \
     -d "$listing" \
     || echo "  ⚠ Listing creation skipped"
 done
@@ -109,8 +116,9 @@ echo ""
 echo "Generating sample certificates..."
 
 for id in 1 2 3; do
-  curl -s -X POST "$API_URL/credits/$id/retire" \
+  curl -sf -X POST "$API_URL/credits/$id/retire" \
     -H "Content-Type: application/json" \
+    -H "$AUTH_HEADER" \
     -d "{\"beneficiary\": \"Seed Corp\", \"reason\": \"Seed data\", \"accountingPeriod\": \"2024\"}" \
     || echo "  ⚠ Retirement for credit $id skipped"
 done

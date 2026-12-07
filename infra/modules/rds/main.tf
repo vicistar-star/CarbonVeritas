@@ -114,8 +114,8 @@ resource "aws_db_instance" "this" {
 
   multi_az               = var.multi_az
   deletion_protection    = var.deletion_protection
-  skip_final_snapshot    = false
-  final_snapshot_identifier = "${var.identifier}-final-${formatdate("YYYY-MM-DD-hhmmss", timestamp())}"
+  skip_final_snapshot       = false
+  final_snapshot_identifier = "${var.identifier}-final-snapshot"
 
   parameter_group_name   = aws_db_parameter_group.this.name
 
@@ -134,12 +134,12 @@ resource "aws_db_instance" "this" {
 resource "aws_security_group_rule" "allow_ecs" {
   count = length(var.security_group_ids)
 
-  type              = "ingress"
-  from_port         = 5432
-  to_port           = 5432
-  protocol          = "tcp"
+  type                     = "ingress"
+  from_port                = 5432
+  to_port                  = 5432
+  protocol                 = "tcp"
   source_security_group_id = var.security_group_ids[count.index]
-  security_group_id = aws_db_instance.this.vpc_security_groups[0]
+  security_group_id        = var.security_group_ids[count.index]
 }
 
 output "endpoint" {

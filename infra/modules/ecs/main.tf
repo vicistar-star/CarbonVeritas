@@ -65,6 +65,18 @@ variable "alb_target_group_arn" {
   default     = null
 }
 
+variable "environment" {
+  description = "Deployment environment (e.g. testnet, mainnet)"
+  type        = string
+  default     = "dev"
+}
+
+variable "cluster_id" {
+  description = "ECS cluster ARN/ID"
+  type        = string
+  default     = ""
+}
+
 variable "cluster_name" {
   description = "ECS cluster name"
   type        = string
@@ -76,12 +88,14 @@ variable "health_check_path" {
   default     = "/health"
 }
 
-data "aws_ecs_cluster" "this" {
-  cluster_name = var.cluster_name
+variable "health_check_command" {
+  description = "Optional custom container health check command"
+  type        = list(string)
+  default     = null
 }
 
 resource "aws_ecs_task_definition" "this" {
-  family                   = var.service_name
+  family                   = "${var.environment}-${var.service_name}"
   network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
   cpu                      = var.cpu
@@ -106,18 +120,24 @@ resource "aws_ecs_task_definition" "this" {
       logConfiguration = {
         logDriver = "awslogs"
         options = {
-          "awslogs-group"         = "/ecs/${var.service_name}"
+          "awslogs-group"         = "/ecs/${var.environment}/${var.service_name}"
           "awslogs-region"        = data.aws_region.current.name
           "awslogs-stream-prefix" = "ecs"
         }
       }
-      healthCheck = var.health_check_path != null ? {
+      healthCheck = var.health_check_command != null ? {
+        command     = var.health_check_command
+        interval    = 30
+        timeout     = 5
+        retries     = 3
+        startPeriod = 60
+      } : (var.health_check_path != null ? {
         command     = ["CMD-SHELL", "curl -f http://localhost:${var.container_port}${var.health_check_path} || exit 1"]
         interval    = 30
         timeout     = 5
         retries     = 3
         startPeriod = 60
-      } : null
+      } : null)
     }
   ])
 }
@@ -125,7 +145,7 @@ resource "aws_ecs_task_definition" "this" {
 data "aws_region" "current" {}
 
 resource "aws_iam_role" "execution" {
-  name = "${var.service_name}-execution-role"
+  name = "${var.environment}-${var.service_name}-execution-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -146,8 +166,24 @@ resource "aws_iam_role_policy_attachment" "execution" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
+resource "aws_iam_role_policy" "execution_secrets" {
+  name = "${var.environment}-${var.service_name}-secrets-policy"
+  role = aws_iam_role.execution.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue", "kms:Decrypt"]
+        Resource = "*"
+      }
+    ]
+  })
+}
+
 resource "aws_iam_role" "task" {
-  name = "${var.service_name}-task-role"
+  name = "${var.environment}-${var.service_name}-task-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -164,8 +200,8 @@ resource "aws_iam_role" "task" {
 }
 
 resource "aws_ecs_service" "this" {
-  name            = var.service_name
-  cluster         = data.aws_ecs_cluster.this.id
+  name            = "${var.environment}-${var.service_name}"
+  cluster         = var.cluster_id != "" ? var.cluster_id : var.cluster_name
   task_definition = aws_ecs_task_definition.this.arn
   desired_count   = var.desired_count
   launch_type     = "FARGATE"
@@ -186,7 +222,7 @@ resource "aws_ecs_service" "this" {
 }
 
 resource "aws_cloudwatch_log_group" "this" {
-  name              = "/ecs/${var.service_name}"
+  name              = "/ecs/${var.environment}/${var.service_name}"
   retention_in_days = 30
 }
 

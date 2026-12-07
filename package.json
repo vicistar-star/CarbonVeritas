@@ -15,6 +15,7 @@
     "lint": "turbo lint --no-daemon",
     "test": "turbo test --no-daemon",
     "test:coverage": "turbo test:coverage --no-daemon",
+    "doctor": "node cli/dist/index.mjs doctor",
     "format": "prettier --write \"**/*.{ts,tsx,js,json,md}\""
   },
   "devDependencies": {

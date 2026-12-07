@@ -46,35 +46,41 @@ services:
 
   api:
     build:
-      context: ./api
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: ./api/Dockerfile
     ports:
       - "3000:3000"
     environment:
       NODE_ENV: development
       PORT: "3000"
       DATABASE_URL: postgresql://carbonveritas:secret@postgres:5432/carbonveritas_dev
-      REDIS_URL: redis://redis:6379
       STELLAR_NETWORK: testnet
       STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
+      SOROBAN_RPC_URL: https://soroban-testnet.stellar.org
       STELLAR_SOROBAN_RPC: https://soroban-testnet.stellar.org
       STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
       JWT_SECRET: local-dev-jwt-secret-do-not-use-in-prod
       JWT_EXPIRY: 24h
       SEP10_HOME_DOMAIN: localhost:3000
-      PINATA_API_KEY: ""
-      PINATA_API_SECRET: ""
-      IPFS_GATEWAY: https://gateway.pinata.cloud/ipfs
+      SEP10_SIGNING_KEY: ${SEP10_SIGNING_KEY:-}
+      ADMIN_WALLETS: ${ADMIN_WALLETS:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3001}
+      CREDIT_REGISTRY_CONTRACT: ${CREDIT_REGISTRY_CONTRACT:-}
+      MARKETPLACE_CONTRACT: ${MARKETPLACE_CONTRACT:-}
+      RETIREMENT_TRACKER_CONTRACT: ${RETIREMENT_TRACKER_CONTRACT:-}
+      VERIFIER_STAKE_CONTRACT: ${VERIFIER_STAKE_CONTRACT:-}
+      MERKLE_BRIDGE_CONTRACT: ${MERKLE_BRIDGE_CONTRACT:-}
+      REVENUE_SPLIT_CONTRACT: ${REVENUE_SPLIT_CONTRACT:-}
+      PINATA_API_KEY: ${PINATA_API_KEY:-}
+      PINATA_API_SECRET: ${PINATA_API_SECRET:-}
+      PINATA_JWT: ${PINATA_JWT:-}
+      IPFS_GATEWAY_URL: https://gateway.pinata.cloud/ipfs
       PROTOCOL_FEE_BPS: "50"
       VERIFIER_THRESHOLD: "2"
       VERIFIER_QUORUM: "3"
       APPROVAL_WINDOW_HOURS: "168"
-      CERT_SIGNING_KEY: ""
-      CERT_OUTPUT_DIR: /tmp/cv-certs
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
@@ -85,8 +91,12 @@ services:
 
   frontend:
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: ./frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:3000
+        NEXT_PUBLIC_STELLAR_NETWORK: testnet
+        NEXT_PUBLIC_STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
     ports:
       - "3001:3001"
     environment:
@@ -101,8 +111,8 @@ services:
 
   indexer:
     build:
-      context: ./indexer
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: ./indexer/Dockerfile
     ports:
       - "3002:3001"
     environment:
@@ -111,6 +121,12 @@ services:
       DATABASE_URL: postgresql://carbonveritas:secret@postgres:5432/carbonveritas_dev
       INDEXER_PORT: "3001"
       INDEXER_POLL_INTERVAL_MS: "5000"
+      INDEXER_CREDIT_REGISTRY_CONTRACT: ${CREDIT_REGISTRY_CONTRACT:-}
+      INDEXER_MARKETPLACE_CONTRACT: ${MARKETPLACE_CONTRACT:-}
+      INDEXER_RETIREMENT_TRACKER_CONTRACT: ${RETIREMENT_TRACKER_CONTRACT:-}
+      INDEXER_VERIFIER_STAKE_CONTRACT: ${VERIFIER_STAKE_CONTRACT:-}
+      INDEXER_MERKLE_BRIDGE_CONTRACT: ${MERKLE_BRIDGE_CONTRACT:-}
+      INDEXER_REVENUE_SPLIT_CONTRACT: ${REVENUE_SPLIT_CONTRACT:-}
     depends_on:
       postgres:
         condition: service_healthy

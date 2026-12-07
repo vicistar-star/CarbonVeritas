@@ -15,8 +15,7 @@ echo "================================================"
 echo ""
 
 # ── Prerequisites ─────────────────────────────────────────
-command -v stellar >/dev/null 2>&1 || { echo "ERROR: stellar CLI required (npm install -g stellar-sdk)"; exit 1; }
-command -v soroban >/dev/null 2>&1 || { echo "ERROR: Soroban CLI required"; exit 1; }
+command -v node >/dev/null 2>&1 || { echo "ERROR: Node.js is required"; exit 1; }
 
 if [ ! -f .env ]; then
   echo "ERROR: .env file not found. Copy .env.example to .env first."
@@ -26,7 +25,10 @@ fi
 # ── Generate new keypair ─────────────────────────────────
 echo -e "${YELLOW}Step 1: Generating new admin keypair${NC}"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-echo "  New keypair will be generated"
+NEW_KEYS=$(node -e "const {Keypair}=require('@stellar/stellar-sdk'); const k=Keypair.random(); console.log(k.publicKey()+' '+k.secret())")
+NEW_PUB=$(echo "$NEW_KEYS" | awk '{print $1}')
+NEW_SEC=$(echo "$NEW_KEYS" | awk '{print $2}')
+echo "  New public key: $NEW_PUB"
 echo ""
 
 # ── Backup current keys ──────────────────────────────────
@@ -52,7 +54,8 @@ echo ""
 
 # ── Verify rotation ──────────────────────────────────────
 echo -e "${YELLOW}Step 5: Verify rotation${NC}"
-echo "  Run: curl http://localhost:3000/admin/verify-key"
+echo "  New public key (store secret in Secrets Manager / .env): $NEW_PUB"
+echo "  Run: curl -sf http://localhost:3000/health"
 echo ""
 
 echo -e "${GREEN}Key rotation ceremony complete.${NC}"

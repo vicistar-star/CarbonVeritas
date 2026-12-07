@@ -82,6 +82,17 @@ resource "aws_elasticache_parameter_group" "this" {
   }
 }
 
+resource "aws_security_group_rule" "allow_redis_ecs" {
+  count = length(var.security_group_ids)
+
+  type                     = "ingress"
+  from_port                = 6379
+  to_port                  = 6379
+  protocol                 = "tcp"
+  source_security_group_id = var.security_group_ids[count.index]
+  security_group_id        = var.security_group_ids[count.index]
+}
+
 output "endpoint" {
   value = aws_elasticache_cluster.this.cache_nodes[0].address
 }

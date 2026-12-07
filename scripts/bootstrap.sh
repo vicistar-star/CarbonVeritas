@@ -53,30 +53,42 @@ done
 # ── Database migrations ───────────────────────────────────
 echo ""
 echo "[4/7] Running database migrations..."
-npx prisma migrate dev --name init 2>/dev/null || npx prisma db push 2>/dev/null
+if [ -f .env ]; then
+  set -a; source .env; set +a
+fi
+export DATABASE_URL="${DATABASE_URL:-postgresql://carbonveritas:secret@localhost:5432/carbonveritas_dev}"
+npx prisma migrate deploy --schema api/prisma/schema.prisma || npx prisma db push --schema api/prisma/schema.prisma
 echo "  ✓ Migrations applied"
 
-# ── Fund and deploy contracts ─────────────────────────────
+# ── Build workspace packages ──────────────────────────────
 echo ""
-echo "[5/7] Deploying contracts to testnet..."
-if [ -f contracts/deploy-testnet.sh ]; then
-  (cd contracts && bash deploy-testnet.sh) || echo "  ⚠ Contract deployment skipped (testnet may not be available)"
-else
-  echo "  ⚠ deploy-testnet.sh not found; deploy manually with: cd contracts && ./deploy-testnet.sh"
-fi
-
-# ── Seed data ─────────────────────────────────────────────
-echo ""
-echo "[6/7] Seeding sample data..."
-if [ -f scripts/seed-testnet.sh ]; then
-  bash scripts/seed-testnet.sh || echo "  ⚠ Seeding skipped"
-else
-  echo "  ⚠ seed-testnet.sh not found"
-fi
+echo "[5/7] Building workspace packages..."
+npm run build
+echo "  ✓ Build complete"
 
 # ── Start dev servers ────────────────────────────────────
 echo ""
-echo "[7/7] Starting development servers..."
+echo "[6/7] Starting development servers..."
+npm run dev &
+DEV_PID=$!
+
+echo "  Waiting for API on http://localhost:3000/health..."
+for i in {1..30}; do
+  if curl -sf http://localhost:3000/health >/dev/null 2>&1; then
+    echo "  ✓ API ready"
+    break
+  fi
+  sleep 2
+done
+
+# ── Seed data ─────────────────────────────────────────────
+echo ""
+echo "[7/7] Seeding sample data..."
+if [ -f scripts/seed-testnet.sh ]; then
+  bash scripts/seed-testnet.sh || echo "  ⚠ Seeding skipped (set CV_AUTH_TOKEN to seed authenticated routes)"
+else
+  echo "  ⚠ seed-testnet.sh not found"
+fi
 echo ""
 echo "================================================"
 echo "  Setup Complete!"
@@ -90,9 +102,6 @@ echo "  Run './scripts/demo.sh' for an interactive walkthrough."
 echo "  Run 'npm run doctor' to verify everything works."
 echo ""
 
-# Start servers in background
-npm run dev &
-DEV_PID=$!
-echo "  Dev servers starting (PID: $DEV_PID)..."
+echo "  Dev servers running (PID: $DEV_PID)..."
 echo "  Press Ctrl+C to stop."
 wait $DEV_PID

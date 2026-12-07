@@ -77,13 +77,39 @@ module "alb" {
   subnets         = module.vpc.public_subnets
   security_groups = [aws_security_group.alb.id]
 
-  http_tcp_listeners = [
-    { port = 80, protocol = "HTTP", redirect = { port = "443", protocol = "HTTPS", status_code = "HTTP_301" } }
-  ]
-
-  https_listeners = [
-    { port = 443, protocol = "HTTPS", certificate_arn = aws_acm_certificate.this.arn }
-  ]
+  listeners = {
+    http = {
+      port     = 80
+      protocol = "HTTP"
+      redirect = {
+        port        = "443"
+        protocol    = "HTTPS"
+        status_code = "HTTP_301"
+      }
+    }
+    https = {
+      port            = 443
+      protocol        = "HTTPS"
+      certificate_arn = aws_acm_certificate.this.arn
+      forward = {
+        target_group_key = "frontend"
+      }
+      rules = {
+        api = {
+          priority = 10
+          actions = [{
+            type             = "forward"
+            target_group_key = "api"
+          }]
+          conditions = [{
+            host_header = {
+              values = ["api.carbonveritas.io"]
+            }
+          }]
+        }
+      }
+    }
+  }
 
   target_groups = {
     api = {
@@ -179,6 +205,10 @@ resource "aws_acm_certificate" "this" {
   }
 }
 
+resource "aws_acm_certificate_validation" "this" {
+  certificate_arn = aws_acm_certificate.this.arn
+}
+
 module "rds" {
   source = "../../modules/rds"
 
@@ -217,14 +247,16 @@ module "cloudfront" {
 module "ecs_api" {
   source = "../../modules/ecs"
 
-  service_name    = "api"
-  container_image = var.api_image
-  container_port  = 3000
-  cluster_name    = module.ecs_cluster.cluster_name
+  environment          = "mainnet"
+  service_name         = "api"
+  container_image      = var.api_image
+  container_port       = 3000
+  cluster_id           = module.ecs_cluster.cluster_id
+  cluster_name         = module.ecs_cluster.cluster_name
   alb_target_group_arn = module.alb.target_groups["api"].arn
-  desired_count   = 3
-  cpu             = 1024
-  memory          = 2048
+  desired_count        = 3
+  cpu                  = 1024
+  memory               = 2048
 
   subnet_ids         = module.vpc.private_subnets
   security_group_ids = [aws_security_group.ecs_tasks.id]
@@ -233,14 +265,15 @@ module "ecs_api" {
     { name = "NODE_ENV", value = "production" },
     { name = "PORT", value = "3000" },
     { name = "DATABASE_URL", value = "postgresql://carbonveritas:${var.rds_master_password}@${module.rds.endpoint}/carbonveritas" },
-    { name = "REDIS_URL", value = module.elasticache.connection_string },
     { name = "STELLAR_NETWORK", value = "public" },
     { name = "STELLAR_HORIZON_URL", value = "https://horizon.stellar.org" },
+    { name = "SOROBAN_RPC_URL", value = "https://soroban.stellar.org" },
     { name = "STELLAR_SOROBAN_RPC", value = "https://soroban.stellar.org" },
     { name = "STELLAR_NETWORK_PASSPHRASE", value = "Public Global Stellar Network ; September 2015" },
     { name = "JWT_EXPIRY", value = "24h" },
     { name = "SEP10_HOME_DOMAIN", value = "api.carbonveritas.io" },
-    { name = "IPFS_GATEWAY", value = "https://gateway.pinata.cloud/ipfs" },
+    { name = "CORS_ORIGIN", value = "https://app.carbonveritas.io" },
+    { name = "IPFS_GATEWAY_URL", value = "https://gateway.pinata.cloud/ipfs" },
     { name = "PROTOCOL_FEE_BPS", value = "50" },
     { name = "VERIFIER_THRESHOLD", value = "3" },
     { name = "VERIFIER_QUORUM", value = "5" },
@@ -249,24 +282,28 @@ module "ecs_api" {
 
   secrets = [
     { name = "JWT_SECRET", valueFrom = "arn:aws:secretsmanager:us-east-1:${data.aws_caller_identity.current.account_id}:secret:carbonveritas/mainnet/jwt" },
+    { name = "SEP10_SIGNING_KEY", valueFrom = "arn:aws:secretsmanager:us-east-1:${data.aws_caller_identity.current.account_id}:secret:carbonveritas/mainnet/sep10" },
     { name = "STELLAR_ADMIN_SECRET_KEY", valueFrom = "arn:aws:secretsmanager:us-east-1:${data.aws_caller_identity.current.account_id}:secret:carbonveritas/mainnet/stellar-admin" },
-    { name = "PINATA_API_KEY", valueFrom = "arn:aws:secretsmanager:us-east-1:${data.aws_caller_identity.current.account_id}:secret:carbonveritas/mainnet/pinata" },
-    { name = "PINATA_API_SECRET", valueFrom = "arn:aws:secretsmanager:us-east-1:${data.aws_caller_identity.current.account_id}:secret:carbonveritas/mainnet/pinata" },
-    { name = "CERT_SIGNING_KEY", valueFrom = "arn:aws:secretsmanager:us-east-1:${data.aws_caller_identity.current.account_id}:secret:carbonveritas/mainnet/cert-signing" },
+    { name = "ADMIN_WALLETS", valueFrom = "arn:aws:secretsmanager:us-east-1:${data.aws_caller_identity.current.account_id}:secret:carbonveritas/mainnet/admin-wallets" },
+    { name = "PINATA_API_KEY", valueFrom = "arn:aws:secretsmanager:us-east-1:${data.aws_caller_identity.current.account_id}:secret:carbonveritas/mainnet/pinata:apiKey::" },
+    { name = "PINATA_API_SECRET", valueFrom = "arn:aws:secretsmanager:us-east-1:${data.aws_caller_identity.current.account_id}:secret:carbonveritas/mainnet/pinata:apiSecret::" },
   ]
 }
 
 module "ecs_frontend" {
   source = "../../modules/ecs"
 
-  service_name    = "frontend"
-  container_image = var.frontend_image
-  container_port  = 3001
-  cluster_name    = module.ecs_cluster.cluster_name
+  environment          = "mainnet"
+  service_name         = "frontend"
+  container_image      = var.frontend_image
+  container_port       = 3001
+  cluster_id           = module.ecs_cluster.cluster_id
+  cluster_name         = module.ecs_cluster.cluster_name
   alb_target_group_arn = module.alb.target_groups["frontend"].arn
-  desired_count   = 3
-  cpu             = 512
-  memory          = 1024
+  health_check_command = ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3001/ || exit 1"]
+  desired_count        = 3
+  cpu                  = 512
+  memory               = 1024
 
   subnet_ids         = module.vpc.private_subnets
   security_group_ids = [aws_security_group.ecs_tasks.id]
@@ -282,14 +319,17 @@ module "ecs_frontend" {
 module "ecs_indexer" {
   source = "../../modules/ecs"
 
-  service_name    = "indexer"
-  container_image = var.indexer_image
-  container_port  = 3001
-  cluster_name    = module.ecs_cluster.cluster_name
+  environment          = "mainnet"
+  service_name         = "indexer"
+  container_image      = var.indexer_image
+  container_port       = 3001
+  cluster_id           = module.ecs_cluster.cluster_id
+  cluster_name         = module.ecs_cluster.cluster_name
   alb_target_group_arn = module.alb.target_groups["indexer"].arn
-  desired_count   = 2
-  cpu             = 512
-  memory          = 1024
+  health_check_command = ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3001/health || exit 1"]
+  desired_count        = 1
+  cpu                  = 512
+  memory               = 1024
 
   subnet_ids         = module.vpc.private_subnets
   security_group_ids = [aws_security_group.ecs_tasks.id]
@@ -298,6 +338,7 @@ module "ecs_indexer" {
     { name = "NODE_ENV", value = "production" },
     { name = "DATABASE_URL", value = "postgresql://carbonveritas:${var.rds_master_password}@${module.rds.endpoint}/carbonveritas" },
     { name = "STELLAR_RPC_URL", value = "https://soroban.stellar.org" },
+    { name = "SOROBAN_RPC_URL", value = "https://soroban.stellar.org" },
     { name = "INDEXER_PORT", value = "3001" },
     { name = "INDEXER_POLL_INTERVAL_MS", value = "3000" },
   ]
