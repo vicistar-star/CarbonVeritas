@@ -1,5 +1,6 @@
 use soroban_sdk::{Address, Env, String, Vec};
 
+use carbonveritas_shared::constants::{TTL_BUMP, TTL_THRESHOLD};
 use carbonveritas_shared::credit_metadata::RetirementRecord;
 
 const RETIRED_PREFIX: &str = "r";
@@ -8,33 +9,42 @@ const CREDIT_REGISTRY_KEY: &str = "cr";
 const ADMIN_KEY: &str = "adm";
 
 pub fn write_retirement_record(env: &Env, credit_id: u64, record: &RetirementRecord) {
+    let key = (RETIRED_PREFIX, credit_id);
+    env.storage().persistent().set(&key, record);
     env.storage()
-        .instance()
-        .set(&(RETIRED_PREFIX, credit_id), record);
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
 }
 
 pub fn read_retirement_record(env: &Env, credit_id: u64) -> Option<RetirementRecord> {
-    env.storage()
-        .instance()
-        .get(&(RETIRED_PREFIX, credit_id))
+    let key = (RETIRED_PREFIX, credit_id);
+    let val: Option<RetirementRecord> = env.storage().persistent().get(&key);
+    if val.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
+    }
+    val
 }
 
 pub fn is_retired(env: &Env, credit_id: u64) -> bool {
     env.storage()
-        .instance()
+        .persistent()
         .has(&(RETIRED_PREFIX, credit_id))
 }
 
 pub fn add_retirement_to_beneficiary(env: &Env, beneficiary: &String, credit_id: u64) {
+    let key = (BENEFICIARY_PREFIX, beneficiary.clone());
     let mut list: Vec<u64> = env
         .storage()
-        .instance()
-        .get(&(BENEFICIARY_PREFIX, beneficiary.clone()))
+        .persistent()
+        .get(&key)
         .unwrap_or_else(|| Vec::new(env));
     list.push_back(credit_id);
+    env.storage().persistent().set(&key, &list);
     env.storage()
-        .instance()
-        .set(&(BENEFICIARY_PREFIX, beneficiary.clone()), &list);
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
 }
 
 pub fn read_retirements_by_beneficiary(
@@ -45,7 +55,7 @@ pub fn read_retirements_by_beneficiary(
 ) -> Vec<RetirementRecord> {
     let ids: Vec<u64> = env
         .storage()
-        .instance()
+        .persistent()
         .get(&(BENEFICIARY_PREFIX, beneficiary.clone()))
         .unwrap_or_else(|| Vec::new(env));
     let end = core::cmp::min(offset.saturating_add(limit), ids.len());
@@ -65,6 +75,9 @@ pub fn read_retirements_by_beneficiary(
 
 pub fn write_credit_registry(env: &Env, addr: &Address) {
     env.storage().instance().set(&CREDIT_REGISTRY_KEY, addr);
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_BUMP);
 }
 
 pub fn read_credit_registry(env: &Env) -> Address {
@@ -76,6 +89,9 @@ pub fn read_credit_registry(env: &Env) -> Address {
 
 pub fn write_admin(env: &Env, admin: &Address) {
     env.storage().instance().set(&ADMIN_KEY, admin);
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_BUMP);
 }
 
 pub fn read_admin(env: &Env) -> Address {

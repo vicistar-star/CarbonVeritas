@@ -127,6 +127,7 @@ name = "carbonveritas-credit-registry"
 version = "0.1.0"
 dependencies = [
  "carbonveritas-shared",
+ "carbonveritas-verifier-stake",
  "soroban-sdk",
 ]
 
@@ -135,6 +136,7 @@ name = "carbonveritas-marketplace"
 version = "0.1.0"
 dependencies = [
  "carbonveritas-credit-registry",
+ "carbonveritas-revenue-split",
  "carbonveritas-shared",
  "soroban-sdk",
 ]

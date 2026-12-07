@@ -1,7 +1,7 @@
 #![no_std]
 
 use soroban_sdk::{
-    contract, contractimpl, panic_with_error, Address, BytesN, Env, String, Vec,
+    contract, contractimpl, panic_with_error, Address, Bytes, BytesN, Env, String, Vec,
 };
 
 use carbonveritas_credit_registry::CreditRegistryClient;
@@ -23,8 +23,43 @@ impl MerkleBridge {
         if env.storage().instance().has(&storage::DataKey::Admin) {
             panic_with_error!(&env, Error::AlreadyExists);
         }
+        admin.require_auth();
         storage::write_admin(&env, &admin);
         storage::write_credit_registry(&env, &credit_registry);
+    }
+
+    /// Compute the canonical Merkle leaf hash binding source registry, serial,
+    /// project ID, and tonnes so proofs cannot be replayed across arbitrary metadata.
+    pub fn compute_leaf(
+        env: Env,
+        source_registry: String,
+        source_serial: String,
+        project_id: String,
+        tonnes: i128,
+    ) -> BytesN<32> {
+        let mut data = Bytes::new(&env);
+        let reg_len = source_registry.len() as usize;
+        let ser_len = source_serial.len() as usize;
+        let prj_len = project_id.len() as usize;
+        let mut buf = [0u8; 256];
+
+        let copy_str = |s: &String, len: usize, out: &mut Bytes| {
+            let n = core::cmp::min(len, 256);
+            let mut tmp = [0u8; 256];
+            s.copy_into_slice(&mut tmp[..n]);
+            out.extend_from_slice(&tmp[..n]);
+        };
+        let _ = &mut buf;
+
+        copy_str(&source_registry, reg_len, &mut data);
+        data.extend_from_slice(b":");
+        copy_str(&source_serial, ser_len, &mut data);
+        data.extend_from_slice(b":");
+        copy_str(&project_id, prj_len, &mut data);
+        data.extend_from_slice(b":");
+        data.extend_from_slice(&tonnes.to_be_bytes());
+
+        env.crypto().sha256(&data).into()
     }
 
     /// Bridge a credit from a legacy registry onto Stellar.
@@ -44,6 +79,21 @@ impl MerkleBridge {
         
         let root_info = storage::read_registry_root(&env, &source_registry)
             .unwrap_or_else(|| panic_with_error!(&env, Error::RegistryNotFound));
+
+        if merkle_proof.is_empty() {
+            panic_with_error!(&env, Error::InvalidProof);
+        }
+
+        let expected_leaf = Self::compute_leaf(
+            env.clone(),
+            source_registry.clone(),
+            source_serial.clone(),
+            metadata.project_id.clone(),
+            metadata.tonnes,
+        );
+        if leaf != expected_leaf {
+            panic_with_error!(&env, Error::InvalidProof);
+        }
 
         if !Self::verify_proof(env.clone(), leaf, merkle_proof, root_info.root) {
             panic_with_error!(&env, Error::InvalidProof);

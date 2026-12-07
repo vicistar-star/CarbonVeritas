@@ -273,3 +273,25 @@ fn test_revenue_split_emits_events() {
     assert!(client.distribute(&payer, &project_id, &token_id, &10_000));
     assert!(!env.events().all().is_empty());
 }
+
+#[test]
+fn test_configure_duplicate_beneficiary_or_too_many_fails() {
+    let env = Env::default();
+    let (admin, _, client, _) = setup_test(&env);
+
+    let dup_addr = Address::generate(&env);
+    let dup_list = vec![&env, (dup_addr.clone(), 5000u32), (dup_addr, 5000u32)];
+    let dup_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        client.configure(&admin, &String::from_str(&env, "PRJ-DUP"), &dup_list);
+    }));
+    assert!(dup_res.is_err());
+
+    let mut too_many = vec![&env];
+    for _ in 0..21 {
+        too_many.push_back((Address::generate(&env), 476u32));
+    }
+    let max_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        client.configure(&admin, &String::from_str(&env, "PRJ-MAX"), &too_many);
+    }));
+    assert!(max_res.is_err());
+}

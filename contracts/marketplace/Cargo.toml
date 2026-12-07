@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 soroban-sdk = "21.0.0"
 carbonveritas-shared = { path = "../shared" }
 carbonveritas-credit-registry = { path = "../credit-registry" }
+carbonveritas-revenue-split = { path = "../revenue-split" }
 
 [dev-dependencies]
 soroban-sdk = { version = "21.0.0", features = ["testutils"] }

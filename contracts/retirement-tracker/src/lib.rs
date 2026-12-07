@@ -1,6 +1,6 @@
 #![no_std]
 
-use soroban_sdk::{contract, contractimpl, contracttype, panic_with_error, Address, BytesN, Env, String, Vec};
+use soroban_sdk::{contract, contractimpl, contracttype, panic_with_error, Address, Bytes, BytesN, Env, String, Vec};
 
 use carbonveritas_credit_registry::CreditRegistryClient;
 use carbonveritas_shared::constants::MAX_BATCH_RETIRE;
@@ -23,6 +23,44 @@ pub struct RetireInput {
     pub reason: String,
     pub beneficiary: String,
     pub accounting_period: String,
+}
+
+fn compute_certificate_hash(
+    env: &Env,
+    credit_id: u64,
+    tonnes_retired: i128,
+    ledger_sequence: u32,
+    timestamp: u64,
+    beneficiary: &String,
+    reason: &String,
+    accounting_period: &String,
+) -> BytesN<32> {
+    let mut data = Bytes::new(env);
+    data.extend_from_slice(&credit_id.to_be_bytes());
+    data.extend_from_slice(&tonnes_retired.to_be_bytes());
+    data.extend_from_slice(&ledger_sequence.to_be_bytes());
+    data.extend_from_slice(&timestamp.to_be_bytes());
+    for s in [beneficiary, reason, accounting_period] {
+        let n = core::cmp::min(s.len() as usize, 256);
+        let mut tmp = [0u8; 256];
+        s.copy_into_slice(&mut tmp[..n]);
+        data.extend_from_slice(b":");
+        data.extend_from_slice(&tmp[..n]);
+    }
+    env.crypto().sha256(&data).into()
+}
+
+fn compute_tx_digest(
+    env: &Env,
+    credit_id: u64,
+    ledger_sequence: u32,
+    timestamp: u64,
+) -> BytesN<32> {
+    let mut data = Bytes::from_slice(env, b"tx:");
+    data.extend_from_slice(&credit_id.to_be_bytes());
+    data.extend_from_slice(&ledger_sequence.to_be_bytes());
+    data.extend_from_slice(&timestamp.to_be_bytes());
+    env.crypto().sha256(&data).into()
 }
 
 #[contractimpl]
@@ -67,6 +105,20 @@ impl RetirementTracker {
         let credit = client.get_credit(&credit_id);
         client.mark_retired(&env.current_contract_address(), &credit_id);
 
+        let ledger_sequence = env.ledger().sequence();
+        let timestamp = env.ledger().timestamp();
+        let certificate_hash = compute_certificate_hash(
+            &env,
+            credit_id,
+            credit.tonnes,
+            ledger_sequence,
+            timestamp,
+            &beneficiary,
+            &reason,
+            &accounting_period,
+        );
+        let tx_hash = compute_tx_digest(&env, credit_id, ledger_sequence, timestamp);
+
         let record = RetirementRecord {
             credit_id,
             retired_by: owner.clone(),
@@ -74,10 +126,10 @@ impl RetirementTracker {
             reason,
             accounting_period,
             tonnes_retired: credit.tonnes,
-            tx_hash: BytesN::from_array(&env, &[0u8; 32]),
-            ledger_sequence: env.ledger().sequence(),
-            timestamp: env.ledger().timestamp(),
-            certificate_hash: BytesN::from_array(&env, &[0u8; 32]),
+            tx_hash,
+            ledger_sequence,
+            timestamp,
+            certificate_hash,
         };
         storage::write_retirement_record(&env, credit_id, &record);
         storage::add_retirement_to_beneficiary(&env, &record.beneficiary, credit_id);
@@ -119,6 +171,20 @@ impl RetirementTracker {
             let credit = client.get_credit(&input.credit_id);
             client.mark_retired(&env.current_contract_address(), &input.credit_id);
 
+            let ledger_sequence = env.ledger().sequence();
+            let timestamp = env.ledger().timestamp();
+            let certificate_hash = compute_certificate_hash(
+                &env,
+                input.credit_id,
+                credit.tonnes,
+                ledger_sequence,
+                timestamp,
+                &input.beneficiary,
+                &input.reason,
+                &input.accounting_period,
+            );
+            let tx_hash = compute_tx_digest(&env, input.credit_id, ledger_sequence, timestamp);
+
             let record = RetirementRecord {
                 credit_id: input.credit_id,
                 retired_by: owner.clone(),
@@ -126,10 +192,10 @@ impl RetirementTracker {
                 reason: input.reason,
                 accounting_period: input.accounting_period,
                 tonnes_retired: credit.tonnes,
-                tx_hash: BytesN::from_array(&env, &[0u8; 32]),
-                ledger_sequence: env.ledger().sequence(),
-                timestamp: env.ledger().timestamp(),
-                certificate_hash: BytesN::from_array(&env, &[0u8; 32]),
+                tx_hash,
+                ledger_sequence,
+                timestamp,
+                certificate_hash,
             };
             storage::write_retirement_record(&env, input.credit_id, &record);
             storage::add_retirement_to_beneficiary(&env, &record.beneficiary, input.credit_id);

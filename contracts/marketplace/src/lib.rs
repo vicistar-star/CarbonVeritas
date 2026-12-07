@@ -3,6 +3,7 @@
 use soroban_sdk::{auth::InvokerContractAuthEntry, contract, contractimpl, panic_with_error, Address, Env, String, Vec};
 
 use carbonveritas_credit_registry::CreditRegistryClient;
+use carbonveritas_revenue_split::RevenueSplitClient;
 use carbonveritas_shared::constants::MAX_LISTINGS_PAGE;
 use carbonveritas_shared::credit_metadata::{Offer, OfferStatus};
 use carbonveritas_shared::errors::Error;
@@ -25,6 +26,14 @@ impl Marketplace {
         admin.require_auth();
         storage::write_admin(&env, &admin);
         storage::write_credit_registry(&env, &credit_registry);
+    }
+
+    pub fn set_revenue_split(env: Env, admin: Address, revenue_split: Address) {
+        admin.require_auth();
+        if admin != storage::read_admin(&env) {
+            panic_with_error!(&env, Error::NotAuthorized);
+        }
+        storage::write_revenue_split(&env, &revenue_split);
     }
 
     /// Create a sell offer for a credit. The credit is transferred from the seller
@@ -51,6 +60,10 @@ impl Marketplace {
 
         let credit_registry = storage::read_credit_registry(&env);
         let client = CreditRegistryClient::new(&env, &credit_registry);
+        let credit = client.get_credit(&credit_id);
+        if amount > credit.tonnes {
+            panic_with_error!(&env, Error::InvalidInput);
+        }
         client.transfer_credit(&seller, &env.current_contract_address(), &credit_id);
 
         let offer_id = storage::next_offer_id(&env);
@@ -94,6 +107,9 @@ impl Marketplace {
         if amount <= 0 || amount > available {
             panic_with_error!(&env, Error::InsufficientAmount);
         }
+        if amount != available {
+            panic_with_error!(&env, Error::InvalidInput);
+        }
 
         let payment_amount = amount
             .checked_mul(offer.price_per_tonne)
@@ -102,11 +118,19 @@ impl Marketplace {
         if payment_amount <= 0 {
             panic_with_error!(&env, Error::InvalidInput);
         }
-        let token_client = soroban_sdk::token::Client::new(&env, &offer.currency);
-        token_client.transfer(&buyer, &offer.seller, &payment_amount);
 
         let credit_registry = storage::read_credit_registry(&env);
         let client = CreditRegistryClient::new(&env, &credit_registry);
+        let credit = client.get_credit(&offer.credit_id);
+
+        if let Some(rev_addr) = storage::read_revenue_split(&env) {
+            let rev_client = RevenueSplitClient::new(&env, &rev_addr);
+            rev_client.distribute(&buyer, &credit.project_id, &offer.currency, &payment_amount);
+        } else {
+            let token_client = soroban_sdk::token::Client::new(&env, &offer.currency);
+            token_client.transfer(&buyer, &offer.seller, &payment_amount);
+        }
+
         let auth_entries: Vec<InvokerContractAuthEntry> = Vec::new(&env);
         env.authorize_as_current_contract(auth_entries);
         client.transfer_credit(

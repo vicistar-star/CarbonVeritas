@@ -284,3 +284,31 @@ fn test_events_emitted_and_unregister_after_full_slash() {
     assert!(!client.is_verifier(&verifier));
     assert!(!env.events().all().is_empty());
 }
+
+#[test]
+fn test_withdraw_slashed_and_cooldown_resets_on_stake() {
+    let env = Env::default();
+    let (admin, token_id, client, _) = setup_test(&env);
+
+    let verifier = fund_and_register(&env, &client, &token_id);
+    let token_admin = token::StellarAssetClient::new(&env, &token_id);
+    token_admin.mint(&verifier, &1000);
+
+    // Advance partway, stake again -> cooldown resets from last_stake_at
+    env.ledger().set_timestamp(COOLDOWN_PERIOD_SECONDS - 10);
+    client.stake(&verifier, &500);
+
+    env.ledger().set_timestamp(COOLDOWN_PERIOD_SECONDS + 5);
+    let too_early = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        client.unregister(&verifier);
+    }));
+    assert!(too_early.is_err());
+
+    // Slash and withdraw slashed funds to treasury
+    client.slash(&admin, &verifier, &400);
+    let treasury = Address::generate(&env);
+    let withdrawn = client.withdraw_slashed(&admin, &treasury);
+    assert_eq!(withdrawn, 400);
+    let token_logic = token::Client::new(&env, &token_id);
+    assert_eq!(token_logic.balance(&treasury), 400);
+}

@@ -106,19 +106,50 @@ fn test_bridge_in() {
     
     let registry_name = String::from_str(&env, "VERRA");
     let serial = String::from_str(&env, "VCS-1234");
+    let metadata = create_metadata(&env);
     
-    let mut leaf_bytes = [0u8; 32]; leaf_bytes[31] = 5;
-    let leaf = BytesN::from_array(&env, &leaf_bytes);
-    let root = leaf.clone();
+    let leaf = bridge.compute_leaf(&registry_name, &serial, &metadata.project_id, &metadata.tonnes);
+    let sibling = BytesN::from_array(&env, &[9u8; 32]);
+    let root = compute_root(&env, &leaf, &sibling);
+    let proof = vec![&env, sibling];
     
     bridge.update_registry_root(&admin, &registry_name, &root, &100);
     
-    let metadata = create_metadata(&env);
-    let credit_id = bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &vec![&env], &metadata);
+    let credit_id = bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &proof, &metadata);
     
     assert_eq!(credit_id, 1);
     assert_eq!(registry.get_owner(&credit_id), bridger);
     assert_eq!(registry.get_credit(&credit_id).status, CreditStatus::Active);
+}
+
+#[test]
+fn test_bridge_in_empty_proof_and_unbound_leaf_rejected() {
+    let env = Env::default();
+    let (admin, _, bridge, _registry) = setup_test(&env);
+    let bridger = Address::generate(&env);
+
+    let registry_name = String::from_str(&env, "VERRA");
+    let serial = String::from_str(&env, "VCS-1234");
+    let metadata = create_metadata(&env);
+    let leaf = bridge.compute_leaf(&registry_name, &serial, &metadata.project_id, &metadata.tonnes);
+
+    // Empty proof bypass attempt (leaf == root) must fail
+    bridge.update_registry_root(&admin, &registry_name, &leaf, &100);
+    let empty_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &vec![&env], &metadata);
+    }));
+    assert!(empty_res.is_err());
+
+    // Tampered metadata (inflated tonnes) with original leaf must fail
+    let sibling = BytesN::from_array(&env, &[7u8; 32]);
+    let root = compute_root(&env, &leaf, &sibling);
+    bridge.update_registry_root(&admin, &registry_name, &root, &101);
+    let mut inflated = metadata.clone();
+    inflated.tonnes = 999_999;
+    let mismatch_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &vec![&env, sibling], &inflated);
+    }));
+    assert!(mismatch_res.is_err());
 }
 
 #[test]
@@ -129,19 +160,19 @@ fn test_bridge_in_tampered_proof_fails() {
     
     let registry_name = String::from_str(&env, "VERRA");
     let serial = String::from_str(&env, "VCS-1234");
+    let metadata = create_metadata(&env);
     
-    let mut leaf_bytes = [0u8; 32]; leaf_bytes[31] = 5;
-    let leaf = BytesN::from_array(&env, &leaf_bytes);
-    let root = leaf.clone();
+    let leaf = bridge.compute_leaf(&registry_name, &serial, &metadata.project_id, &metadata.tonnes);
+    let sibling = BytesN::from_array(&env, &[9u8; 32]);
+    let root = compute_root(&env, &leaf, &sibling);
     
     bridge.update_registry_root(&admin, &registry_name, &root, &100);
     
     let mut fake_leaf_bytes = [0u8; 32]; fake_leaf_bytes[31] = 99;
     let fake_leaf = BytesN::from_array(&env, &fake_leaf_bytes);
     
-    let metadata = create_metadata(&env);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        bridge.bridge_in(&bridger, &registry_name, &serial, &fake_leaf, &vec![&env], &metadata);
+        bridge.bridge_in(&bridger, &registry_name, &serial, &fake_leaf, &vec![&env, sibling], &metadata);
     }));
     assert!(result.is_err());
 }
@@ -154,18 +185,19 @@ fn test_bridge_in_already_bridged_fails() {
     
     let registry_name = String::from_str(&env, "VERRA");
     let serial = String::from_str(&env, "VCS-1234");
+    let metadata = create_metadata(&env);
     
-    let mut leaf_bytes = [0u8; 32]; leaf_bytes[31] = 5;
-    let leaf = BytesN::from_array(&env, &leaf_bytes);
-    let root = leaf.clone();
+    let leaf = bridge.compute_leaf(&registry_name, &serial, &metadata.project_id, &metadata.tonnes);
+    let sibling = BytesN::from_array(&env, &[9u8; 32]);
+    let root = compute_root(&env, &leaf, &sibling);
+    let proof = vec![&env, sibling];
     
     bridge.update_registry_root(&admin, &registry_name, &root, &100);
     
-    let metadata = create_metadata(&env);
-    bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &vec![&env], &metadata);
+    bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &proof, &metadata);
     
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &vec![&env], &metadata);
+        bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &proof, &metadata);
     }));
     assert!(result.is_err());
 }
@@ -197,15 +229,16 @@ fn test_bridge_out() {
     
     let registry_name = String::from_str(&env, "VERRA");
     let serial = String::from_str(&env, "VCS-1234");
+    let metadata = create_metadata(&env);
     
-    let mut leaf_bytes = [0u8; 32]; leaf_bytes[31] = 5;
-    let leaf = BytesN::from_array(&env, &leaf_bytes);
-    let root = leaf.clone();
+    let leaf = bridge.compute_leaf(&registry_name, &serial, &metadata.project_id, &metadata.tonnes);
+    let sibling = BytesN::from_array(&env, &[9u8; 32]);
+    let root = compute_root(&env, &leaf, &sibling);
+    let proof = vec![&env, sibling];
     
     bridge.update_registry_root(&admin, &registry_name, &root, &100);
     
-    let metadata = create_metadata(&env);
-    let credit_id = bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &vec![&env], &metadata);
+    let credit_id = bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &proof, &metadata);
     
     // Bridge out should retire the credit
     let result = bridge.bridge_out(&bridger, &credit_id);
@@ -224,15 +257,16 @@ fn test_bridge_out_unauthorized_fails() {
     
     let registry_name = String::from_str(&env, "VERRA");
     let serial = String::from_str(&env, "VCS-1234");
+    let metadata = create_metadata(&env);
     
-    let mut leaf_bytes = [0u8; 32]; leaf_bytes[31] = 5;
-    let leaf = BytesN::from_array(&env, &leaf_bytes);
-    let root = leaf.clone();
+    let leaf = bridge.compute_leaf(&registry_name, &serial, &metadata.project_id, &metadata.tonnes);
+    let sibling = BytesN::from_array(&env, &[9u8; 32]);
+    let root = compute_root(&env, &leaf, &sibling);
+    let proof = vec![&env, sibling];
     
     bridge.update_registry_root(&admin, &registry_name, &root, &100);
     
-    let metadata = create_metadata(&env);
-    let credit_id = bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &vec![&env], &metadata);
+    let credit_id = bridge.bridge_in(&bridger, &registry_name, &serial, &leaf, &proof, &metadata);
     
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         bridge.bridge_out(&malicious, &credit_id);

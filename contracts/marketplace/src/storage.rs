@@ -1,11 +1,13 @@
 use soroban_sdk::{panic_with_error, Address, Env, Vec};
 
+use carbonveritas_shared::constants::{TTL_BUMP, TTL_THRESHOLD};
 use carbonveritas_shared::credit_metadata::Offer;
 
 const OFFER_PREFIX: &str = "o";
 const SELLER_LIST_PREFIX: &str = "s";
 const ALL_OFFERS_KEY: &str = "all";
 const CREDIT_REGISTRY_KEY: &str = "cr";
+const REVENUE_SPLIT_KEY: &str = "rs";
 const ADMIN_KEY: &str = "adm";
 
 pub fn next_offer_id(env: &Env) -> u64 {
@@ -16,34 +18,45 @@ pub fn next_offer_id(env: &Env) -> u64 {
 }
 
 pub fn write_offer(env: &Env, offer_id: u64, offer: &Offer) {
+    let key = (OFFER_PREFIX, offer_id);
+    env.storage().persistent().set(&key, offer);
     env.storage()
-        .instance()
-        .set(&(OFFER_PREFIX, offer_id), offer);
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
 }
 
 pub fn read_offer(env: &Env, offer_id: u64) -> Offer {
+    let key = (OFFER_PREFIX, offer_id);
+    let offer: Offer = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or_else(|| panic_with_error!(env, carbonveritas_shared::errors::Error::OfferNotFound));
     env.storage()
-        .instance()
-        .get(&(OFFER_PREFIX, offer_id))
-        .unwrap_or_else(|| panic_with_error!(env, carbonveritas_shared::errors::Error::OfferNotFound))
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
+    offer
 }
 
 pub fn add_offer_to_seller(env: &Env, seller: &Address, offer_id: u64) {
+    let key = (SELLER_LIST_PREFIX, seller.clone());
     let mut list: Vec<u64> = env
         .storage()
-        .instance()
-        .get(&(SELLER_LIST_PREFIX, seller.clone()))
+        .persistent()
+        .get(&key)
         .unwrap_or_else(|| Vec::new(env));
     list.push_back(offer_id);
+    env.storage().persistent().set(&key, &list);
     env.storage()
-        .instance()
-        .set(&(SELLER_LIST_PREFIX, seller.clone()), &list);
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
 }
 
 pub fn read_offers_by_seller(env: &Env, seller: &Address) -> Vec<u64> {
+    let key = (SELLER_LIST_PREFIX, seller.clone());
     env.storage()
-        .instance()
-        .get(&(SELLER_LIST_PREFIX, seller.clone()))
+        .persistent()
+        .get(&key)
         .unwrap_or_else(|| Vec::new(env))
 }
 
@@ -66,6 +79,9 @@ pub fn read_all_offer_ids(env: &Env) -> Vec<u64> {
 
 pub fn write_credit_registry(env: &Env, addr: &Address) {
     env.storage().instance().set(&CREDIT_REGISTRY_KEY, addr);
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_BUMP);
 }
 
 pub fn read_credit_registry(env: &Env) -> Address {
@@ -75,8 +91,22 @@ pub fn read_credit_registry(env: &Env) -> Address {
         .unwrap()
 }
 
+pub fn write_revenue_split(env: &Env, addr: &Address) {
+    env.storage().instance().set(&REVENUE_SPLIT_KEY, addr);
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_BUMP);
+}
+
+pub fn read_revenue_split(env: &Env) -> Option<Address> {
+    env.storage().instance().get(&REVENUE_SPLIT_KEY)
+}
+
 pub fn write_admin(env: &Env, admin: &Address) {
     env.storage().instance().set(&ADMIN_KEY, admin);
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_BUMP);
 }
 
 pub fn read_admin(env: &Env) -> Address {

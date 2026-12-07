@@ -78,6 +78,8 @@ fn test_retire_credit() {
     let record = tracker.get_retirement_record(&credit_id).unwrap();
     assert_eq!(record.beneficiary, String::from_str(&env, "Acme Corp"));
     assert_eq!(record.tonnes_retired, 1000);
+    assert_ne!(record.certificate_hash, BytesN::from_array(&env, &[0u8; 32]));
+    assert_ne!(record.tx_hash, BytesN::from_array(&env, &[0u8; 32]));
     
     let credit = registry.get_credit(&credit_id);
     assert_eq!(credit.status, CreditStatus::Retired);

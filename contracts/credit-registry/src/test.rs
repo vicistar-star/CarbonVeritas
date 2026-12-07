@@ -759,3 +759,24 @@ fn test_transfer_credit_updates_owner_index() {
     assert_eq!(client.get_credits_by_owner(&recipient).len(), 1);
     assert_eq!(client.get_credits_by_owner(&recipient).get(0), Some(credit_id));
 }
+
+#[test]
+fn test_approval_window_enforced() {
+    use soroban_sdk::testutils::Ledger as _;
+    let env = Env::default();
+    let (admin, client) = setup_single_verifier(&env);
+    let issuer = Address::generate(&env);
+    let verifier = Address::generate(&env);
+    client.add_verifier(&admin, &verifier);
+
+    env.ledger().set_timestamp(1_000_000);
+    let metadata = create_metadata(&env);
+    let credit_id = client.submit_credit(&issuer, &metadata, &String::from_str(&env, "ipfs://hash"));
+
+    // Advance past APPROVAL_WINDOW_SECONDS (604_800)
+    env.ledger().set_timestamp(1_000_000 + 604_801);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        client.approve_and_mint(&verifier, &credit_id, &String::from_str(&env, "late"));
+    }));
+    assert!(result.is_err());
+}

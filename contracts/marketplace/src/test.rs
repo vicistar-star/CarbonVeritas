@@ -88,7 +88,7 @@ fn test_marketplace_buy() {
 }
 
 #[test]
-fn test_partial_fill_tracking() {
+fn test_partial_fill_rejected_and_full_fill_succeeds() {
     let env = Env::default();
     let (admin, _registry_id, marketplace, registry, token_id) = setup_test(&env);
     
@@ -103,16 +103,31 @@ fn test_partial_fill_tracking() {
     let price = 10 * 1000;
     let offer_id = marketplace.create_offer(&seller, &credit_id, &price, &1000, &token_id, &None);
 
-    // Buyer buys 300 tonnes - credit transfers to buyer in full
-    marketplace.buy_credits(&buyer, &offer_id, &300);
+    // Partial fill (300 of 1000) must be rejected so indivisible credits cannot be stolen
+    let partial = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        marketplace.buy_credits(&buyer, &offer_id, &300);
+    }));
+    assert!(partial.is_err());
+
+    // Full fill succeeds and marks offer Filled
+    marketplace.buy_credits(&buyer, &offer_id, &1000);
     let offer = marketplace.get_offer(&offer_id);
-    assert_eq!(offer.filled, 300);
-    assert_eq!(offer.status, OfferStatus::Active);
+    assert_eq!(offer.filled, 1000);
+    assert_eq!(offer.status, OfferStatus::Filled);
     assert_eq!(registry.get_owner(&credit_id), buyer);
-    
-    // Second buy from same offer should fail since credit already transferred
+}
+
+#[test]
+fn test_create_offer_exceeding_credit_tonnes_fails() {
+    let env = Env::default();
+    let (admin, _registry_id, marketplace, registry, token_id) = setup_test(&env);
+
+    let seller = Address::generate(&env);
+    let credit_id = setup_active_credit(&env, &registry, &admin, &seller);
+
+    // Credit has 1000 tonnes; offering 1001 must fail
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        marketplace.buy_credits(&buyer, &offer_id, &700);
+        marketplace.create_offer(&seller, &credit_id, &(10 * 1000), &1001, &token_id, &None);
     }));
     assert!(result.is_err());
 }

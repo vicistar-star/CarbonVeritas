@@ -3,6 +3,7 @@ use soroban_sdk::{panic_with_error, Address, Env};
 use carbonveritas_shared::constants::MAX_TONNES;
 use carbonveritas_shared::credit_metadata::CreditMetadata;
 use carbonveritas_shared::errors::Error;
+use carbonveritas_verifier_stake::VerifierStakeClient;
 
 use crate::storage;
 
@@ -47,5 +48,11 @@ pub fn require_admin(env: &Env) {
 pub fn require_verifier(env: &Env, verifier: &Address) {
     if !storage::is_verifier(env, verifier) {
         panic_with_error!(env, Error::NotAuthorized);
+    }
+    if let Some(vs_addr) = storage::read_verifier_stake(env) {
+        let vs_client = VerifierStakeClient::new(env, &vs_addr);
+        if !vs_client.is_verifier(verifier) {
+            panic_with_error!(env, Error::NotAuthorized);
+        }
     }
 }

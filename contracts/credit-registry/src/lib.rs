@@ -62,6 +62,10 @@ impl CreditRegistry {
         if credit.status != CreditStatus::Pending {
             panic_with_error!(&env, Error::CreditNotPending);
         }
+        let config = storage::read_config(&env);
+        if env.ledger().timestamp() > credit.created_at.saturating_add(config.approval_window) {
+            panic_with_error!(&env, Error::InvalidInput);
+        }
         if storage::has_approval(&env, credit_id, &verifier) {
             panic_with_error!(&env, Error::AlreadyVoted);
         }
@@ -74,7 +78,6 @@ impl CreditRegistry {
         storage::write_approval(&env, credit_id, &record);
         events::emit_credit_approved(&env, credit_id, &verifier);
 
-        let config = storage::read_config(&env);
         let approvals = storage::count_approvals(&env, credit_id);
         if approvals >= config.verifier_threshold {
             credit.status = CreditStatus::Active;
@@ -104,6 +107,10 @@ impl CreditRegistry {
         if credit.status != CreditStatus::Pending {
             panic_with_error!(&env, Error::CreditNotPending);
         }
+        let config = storage::read_config(&env);
+        if env.ledger().timestamp() > credit.created_at.saturating_add(config.approval_window) {
+            panic_with_error!(&env, Error::InvalidInput);
+        }
         if storage::has_approval(&env, credit_id, &verifier) {
             panic_with_error!(&env, Error::AlreadyVoted);
         }
@@ -116,7 +123,6 @@ impl CreditRegistry {
         storage::write_approval(&env, credit_id, &record);
         events::emit_credit_rejected(&env, credit_id, &verifier);
 
-        let config = storage::read_config(&env);
         let rejections = storage::count_rejections(&env, credit_id);
         if rejections > (config.verifier_quorum - config.verifier_threshold) {
             credit.status = CreditStatus::Rejected;
@@ -189,6 +195,7 @@ impl CreditRegistry {
         if storage::has_config(&env) {
             panic_with_error!(&env, Error::AlreadyExists);
         }
+        admin.require_auth();
         if threshold == 0 || quorum == 0 || threshold > quorum {
             panic_with_error!(&env, Error::InvalidInput);
         }
@@ -330,6 +337,12 @@ impl CreditRegistry {
         
         events::emit_credit_minted(&env, credit_id);
         credit_id
+    }
+
+    pub fn set_verifier_stake(env: Env, admin: Address, verifier_stake: Address) {
+        admin.require_auth();
+        validation::require_admin(&env);
+        storage::write_verifier_stake(&env, &verifier_stake);
     }
 
     pub fn add_bridge(env: Env, admin: Address, bridge: Address) {

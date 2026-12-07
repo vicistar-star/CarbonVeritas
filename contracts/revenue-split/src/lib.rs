@@ -2,6 +2,7 @@
 
 use soroban_sdk::{contract, contractimpl, panic_with_error, Address, Env, String, Vec, symbol_short, token};
 
+use carbonveritas_shared::constants::{MAX_BENEFICIARIES, TTL_BUMP, TTL_THRESHOLD};
 use carbonveritas_shared::credit_metadata::RevenueConfig;
 use carbonveritas_shared::errors::Error;
 
@@ -17,8 +18,12 @@ impl RevenueSplit {
         if env.storage().instance().has(&symbol_short!("admin")) {
             panic_with_error!(&env, Error::AlreadyExists);
         }
+        admin.require_auth();
         env.storage().instance().set(&symbol_short!("admin"), &admin);
         env.storage().instance().set(&symbol_short!("fee_addr"), &protocol_fee_address);
+        env.storage()
+            .instance()
+            .extend_ttl(TTL_THRESHOLD, TTL_BUMP);
     }
 
     /// Configure revenue split beneficiaries for a project.
@@ -37,15 +42,22 @@ impl RevenueSplit {
             panic_with_error!(&env, Error::NotAuthorized);
         }
 
-        if project_id.is_empty() || beneficiaries.is_empty() {
+        if project_id.is_empty() || beneficiaries.is_empty() || beneficiaries.len() > MAX_BENEFICIARIES {
             panic_with_error!(&env, Error::InvalidInput);
         }
         
         let mut total_bps: u32 = 0;
         for i in 0..beneficiaries.len() {
-            if let Some((_, bps)) = beneficiaries.get(i) {
+            if let Some((addr_i, bps)) = beneficiaries.get(i) {
                 if bps == 0 {
                     panic_with_error!(&env, Error::InvalidInput);
+                }
+                for j in (i + 1)..beneficiaries.len() {
+                    if let Some((addr_j, _)) = beneficiaries.get(j) {
+                        if addr_i == addr_j {
+                            panic_with_error!(&env, Error::InvalidInput);
+                        }
+                    }
                 }
                 total_bps = total_bps
                     .checked_add(bps)
@@ -63,7 +75,10 @@ impl RevenueSplit {
             beneficiaries,
             protocol_fee_bps: carbonveritas_shared::constants::PROTOCOL_FEE_BPS,
         };
-        env.storage().instance().set(&project_id, &config);
+        env.storage().persistent().set(&project_id, &config);
+        env.storage()
+            .persistent()
+            .extend_ttl(&project_id, TTL_THRESHOLD, TTL_BUMP);
         env.events().publish((symbol_short!("rev_cfg"), project_id), beneficiary_count);
     }
 
@@ -78,9 +93,12 @@ impl RevenueSplit {
         }
         let config: RevenueConfig = env
             .storage()
-            .instance()
+            .persistent()
             .get(&project_id)
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotFound));
+        env.storage()
+            .persistent()
+            .extend_ttl(&project_id, TTL_THRESHOLD, TTL_BUMP);
         
         let client = token::Client::new(&env, &asset);
         
@@ -113,9 +131,14 @@ impl RevenueSplit {
     }
 
     pub fn get_config(env: Env, project_id: String) -> RevenueConfig {
-        env.storage()
-            .instance()
+        let config: RevenueConfig = env
+            .storage()
+            .persistent()
             .get(&project_id)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotFound))
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotFound));
+        env.storage()
+            .persistent()
+            .extend_ttl(&project_id, TTL_THRESHOLD, TTL_BUMP);
+        config
     }
 }

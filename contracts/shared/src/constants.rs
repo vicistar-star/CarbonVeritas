@@ -10,6 +10,8 @@ pub const COOLDOWN_PERIOD_SECONDS: u64 = 2_592_000;
 pub const HEARTBEAT_INTERVAL_SECONDS: u64 = 86_400;
 pub const MAX_BATCH_RETIRE: u32 = 100;
 pub const MAX_LISTINGS_PAGE: u32 = 50;
+pub const TTL_THRESHOLD: u32 = 17_280;
+pub const TTL_BUMP: u32 = 518_400;
 
 #[contracttype]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
