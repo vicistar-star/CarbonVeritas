@@ -26,10 +26,19 @@ import {
 describe('ScVal helpers', () => {
   const account = Keypair.random().publicKey();
 
-  it('encodes addresses as ScVal::Address', () => {
+  it('encodes Ed25519 and Contract addresses as ScVal::Address', () => {
     const sv = scAddress(account);
     expect(sv.switch().name).toBe('scvAddress');
     expect(scValToNative(sv)).toBe(account);
+
+    const contractAddr = 'C' + account.slice(1);
+    // StrKey.encodeContract produces a valid C... address
+    const { StrKey } = require('@stellar/stellar-sdk');
+    const cAddr = StrKey.encodeContract(Buffer.alloc(32, 5));
+    const cSv = scAddress(cAddr);
+    expect(cSv.switch().name).toBe('scvAddress');
+    expect(scValToNative(cSv)).toBe(cAddr);
+    void contractAddr;
   });
 
   it('rejects malformed addresses', () => {
@@ -55,16 +64,16 @@ describe('ScVal helpers', () => {
     expect(bytesToHex(native[0])).toBe('01'.repeat(32));
   });
 
-  it('encodes Option values as empty or single-element Vecs', () => {
-    expect(scValToNative(scOptionU64(null))).toEqual([]);
-    expect(scValToNative(scOptionU64(5))).toEqual([5n]);
-    expect(scValToNative(scOptionString('hi'))).toEqual(['hi']);
-    expect(scValToNative(scOptionString(null))).toEqual([]);
-    expect(scValToNative(scOptionI128(9))).toEqual([9n]);
-    expect(scValToNative(scOptionI128(undefined))).toEqual([]);
+  it('encodes Option values as ScVal::Void or unwrapped ScVal', () => {
+    expect(scOptionU64(null).switch().name).toBe('scvVoid');
+    expect(scValToNative(scOptionU64(5))).toBe(5n);
+    expect(scValToNative(scOptionString('hi'))).toBe('hi');
+    expect(scOptionString(null).switch().name).toBe('scvVoid');
+    expect(scValToNative(scOptionI128(9))).toBe(9n);
+    expect(scOptionI128(undefined).switch().name).toBe('scvVoid');
   });
 
-  it('round-trips CreditMetadata struct fields in declaration order', () => {
+  it('round-trips CreditMetadata struct fields as ScVal::Map with sorted keys', () => {
     const input = {
       projectId: 'P-123',
       methodology: 'AM0001',
@@ -84,7 +93,7 @@ describe('ScVal helpers', () => {
     };
 
     const sv = toCreditMetadataScVal(input);
-    expect(sv.switch().name).toBe('scvVec');
+    expect(sv.switch().name).toBe('scvMap');
 
     const decoded = decodeCreditMetadata(sv);
     expect(decoded.projectId).toBe('P-123');
@@ -97,7 +106,6 @@ describe('ScVal helpers', () => {
     expect(decoded.status).toBe(0);
     expect(decoded.tokenId).toEqual(Buffer.alloc(32, 0xaa));
 
-    // fields that can be omitted must still appear (positional Vec)
     const minimal = decodeCreditMetadata(
       toCreditMetadataScVal({ projectId: 'P-1' }),
     );
@@ -136,7 +144,7 @@ describe('ScVal helpers', () => {
     const offer = decodeOffer(sv);
     expect(offer.offerId).toBe(9n);
     expect(offer.pricePerTonne).toBe(100n);
-    expect(offer.expiry).toEqual([1800000000n]);
+    expect(offer.expiry).toBe(1800000000n);
     expect(offer.status).toBe(0);
   });
 
@@ -158,7 +166,11 @@ describe('ScVal helpers', () => {
   });
 
   it('decodes Option<BytesN<32>> to hex or null', () => {
+    expect(decodeOptionBytes32Hex(xdr.ScVal.scvVoid())).toBeNull();
     expect(decodeOptionBytes32Hex(xdr.ScVal.scvVec([]))).toBeNull();
+    expect(
+      decodeOptionBytes32Hex(xdr.ScVal.scvBytes(Buffer.alloc(32, 3))),
+    ).toBe('03'.repeat(32));
     expect(
       decodeOptionBytes32Hex(xdr.ScVal.scvVec([xdr.ScVal.scvBytes(Buffer.alloc(32, 3))])),
     ).toBe('03'.repeat(32));

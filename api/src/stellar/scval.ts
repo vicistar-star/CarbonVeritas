@@ -10,16 +10,18 @@ import {
  * Low-level ScVal encoding helpers matching the `#[contracttype]` structs
  * declared in `contracts/shared/src/credit_metadata.rs`.
  *
- * soroban-sdk encodes contracttype structs as `ScVal::Vec` with each field
- * appearing in declaration order, and `#[repr(u32)]` enums as `ScVal::U32`.
- * These helpers mirror that layout so API callers can construct exact
- * contract-call arguments and decode read results.
+ * soroban-sdk encodes named `#[contracttype]` structs as `ScVal::Map` with
+ * alphabetically sorted `ScVal::Symbol` keys, `Option<T>` as `ScVal::Void`
+ * (None) or unwrapped `T` (Some), and `#[repr(u32)]` enums as `ScVal::U32`.
  */
 
 export type RawScVal = xdr.ScVal;
 
 export function scAddress(addr: string): RawScVal {
-  if (!StrKey.isValidEd25519PublicKey(addr)) {
+  if (
+    !StrKey.isValidEd25519PublicKey(addr) &&
+    !StrKey.isValidContract(addr)
+  ) {
     throw new Error(`Invalid Stellar address: ${addr}`);
   }
   return new Address(addr).toScVal();
@@ -60,15 +62,29 @@ export function scBytes32(hex: string): RawScVal {
   return xdr.ScVal.scvBytes(buf);
 }
 
-/** Option<u64>: None is an empty Vec, Some(n) is a single-element Vec. */
+/** Option<u64>: None is ScVal::Void, Some(n) is the unwrapped u64 ScVal. */
 export function scOptionU64(value: number | bigint | null | undefined): RawScVal {
   if (value === null || value === undefined) {
-    return xdr.ScVal.scvVec([]);
+    return xdr.ScVal.scvVoid();
   }
-  return xdr.ScVal.scvVec([scU64(value)]);
+  return scU64(value);
 }
 
-/** Struct: `ScVal::Vec` of fields in declaration order. */
+/** Named `#[contracttype]` struct encoded as `ScVal::Map` with sorted symbol keys. */
+export function scMapStruct(entries: Record<string, RawScVal>): RawScVal {
+  const sortedKeys = Object.keys(entries).sort();
+  return xdr.ScVal.scvMap(
+    sortedKeys.map(
+      (k) =>
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvSymbol(k),
+          val: entries[k],
+        }),
+    ),
+  );
+}
+
+/** Tuple/legacy struct: `ScVal::Vec` of fields in declaration order. */
 export function scStruct(fields: RawScVal[]): RawScVal {
   return xdr.ScVal.scvVec(fields);
 }
@@ -78,22 +94,22 @@ export function scVec(elements: RawScVal[]): RawScVal {
   return xdr.ScVal.scvVec(elements);
 }
 
-/** Option<String>: empty Vec for None, single-element Vec for Some. */
+/** Option<String>: ScVal::Void for None, unwrapped String for Some. */
 export function scOptionString(
   value: string | null | undefined,
 ): RawScVal {
   return value === null || value === undefined
-    ? xdr.ScVal.scvVec([])
-    : xdr.ScVal.scvVec([scString(value)]);
+    ? xdr.ScVal.scvVoid()
+    : scString(value);
 }
 
-/** Option<i128>: empty Vec for None, single-element Vec for Some. */
+/** Option<i128>: ScVal::Void for None, unwrapped i128 for Some. */
 export function scOptionI128(
   value: number | bigint | null | undefined,
 ): RawScVal {
   return value === null || value === undefined
-    ? xdr.ScVal.scvVec([])
-    : xdr.ScVal.scvVec([scI128(value)]);
+    ? xdr.ScVal.scvVoid()
+    : scI128(value);
 }
 
 /** Vec<BytesN<32>> from a list of 64-char hex strings. */
@@ -154,23 +170,25 @@ export type CreditMetadataInput = {
  * omitted or left empty when building a submission argument.
  */
 export function toCreditMetadataScVal(input: CreditMetadataInput): RawScVal {
-  return scStruct([
-    scString(input.projectId ?? ''),
-    scString(input.methodology ?? ''),
-    scU64(input.vintageStart ?? 0),
-    scU64(input.vintageEnd ?? 0),
-    scI128(input.tonnes ?? 0),
-    scString(input.geography ?? ''),
-    scString(input.serialPrefix ?? ''),
-    scU32(input.sdgFlags ?? 0),
-    scU32(input.permanenceRating ?? 0),
-    scU32(input.bufferContributionPct ?? 0),
-    scU32(input.additionalityType ?? 0),
-    scString(input.ipfsHash ?? ''),
-    scU32(input.status ?? 0),
-    scU64(input.createdAt ?? 0),
-    input.tokenId ? scBytes32(input.tokenId) : xdr.ScVal.scvBytes(Buffer.alloc(32)),
-  ]);
+  return scMapStruct({
+    additionality_type: scU32(input.additionalityType ?? 0),
+    buffer_contribution_pct: scU32(input.bufferContributionPct ?? 0),
+    created_at: scU64(input.createdAt ?? 0),
+    geography: scString(input.geography ?? ''),
+    ipfs_hash: scString(input.ipfsHash ?? ''),
+    methodology: scString(input.methodology ?? ''),
+    permanence_rating: scU32(input.permanenceRating ?? 0),
+    project_id: scString(input.projectId ?? ''),
+    sdg_flags: scU32(input.sdgFlags ?? 0),
+    serial_prefix: scString(input.serialPrefix ?? ''),
+    status: scU32(input.status ?? 0),
+    token_id: input.tokenId
+      ? scBytes32(input.tokenId)
+      : xdr.ScVal.scvBytes(Buffer.alloc(32)),
+    tonnes: scI128(input.tonnes ?? 0),
+    vintage_end: scU64(input.vintageEnd ?? 0),
+    vintage_start: scU64(input.vintageStart ?? 0),
+  });
 }
 
 export const APPROVAL_FIELDS = [
@@ -239,17 +257,28 @@ const CONFIG_FIELDS = [
 
 export const CONFIG_FIELDS_MAP = CONFIG_FIELDS;
 
+function snakeToCamel(key: string): string {
+  return key.replace(/_([a-z])/g, (_, ch: string) => ch.toUpperCase());
+}
+
 /**
- * Decode a struct `ScVal::Vec` into a plain object using a field-name map.
- * Numbers arrive as BigInt from the SDK where required; callers that need a
- * JSON-safe shape can pass them through `bigintToNumber`.
+ * Decode a struct `ScVal::Map` (or legacy `ScVal::Vec`) into a plain object
+ * with camelCase keys.
  */
 function decodeStruct(fields: readonly string[], sv: RawScVal): Record<string, unknown> {
   const values = scValToNative(sv);
-  if (!Array.isArray(values)) {
-    throw new Error(`Expected struct Vec, got ${typeof values}`);
+  if (Array.isArray(values)) {
+    return zipNativeFields(fields, values);
   }
-  return zipNativeFields(fields, values);
+  if (values && typeof values === 'object') {
+    const raw = values as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      out[snakeToCamel(k)] = v;
+    }
+    return out;
+  }
+  throw new Error(`Expected struct Map or Vec, got ${typeof values}`);
 }
 
 /**
@@ -329,11 +358,15 @@ export function bigintToNumber(value: unknown): unknown {
 /** Convenience: `Option<BytesN<32>>` → hex string or null. */
 export function decodeOptionBytes32Hex(sv: RawScVal): string | null {
   const native = scValToNative(sv);
-  if (native === null) return null;
+  if (native === null || native === undefined) return null;
   if (Array.isArray(native)) {
     if (native.length === 0) return null;
     const first = native[0];
-    return first instanceof Buffer ? bytesToHex(first) : null;
+    return first instanceof Buffer || first instanceof Uint8Array
+      ? bytesToHex(first)
+      : null;
   }
-  return native instanceof Buffer ? bytesToHex(native) : null;
+  return native instanceof Buffer || native instanceof Uint8Array
+    ? bytesToHex(native)
+    : null;
 }

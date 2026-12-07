@@ -37,6 +37,7 @@ describe('SorobanClient', () => {
     let captured: Transaction | null = null;
     const fakeServer = {
       getAccount: jest.fn().mockResolvedValue(new Account(admin.publicKey(), '123')),
+      prepareTransaction: jest.fn().mockImplementation((tx) => Promise.resolve(tx)),
       sendTransaction: jest.fn().mockImplementation((tx) => {
         captured = tx;
         return Promise.resolve({ status: 'PENDING', hash: 'tx-hash-abc' });
@@ -72,6 +73,7 @@ describe('SorobanClient', () => {
     });
 
     expect(fakeServer.getAccount).toHaveBeenCalledWith(admin.publicKey());
+    expect(fakeServer.prepareTransaction).toHaveBeenCalled();
 
     const call = hostFunctionOf(captured!);
     expect(call.contractId).toBe(contractId);
@@ -87,6 +89,7 @@ describe('SorobanClient', () => {
   it('throws when the RPC rejects the transaction on submission', async () => {
     const fakeServer = {
       getAccount: jest.fn().mockResolvedValue(new Account(admin.publicKey(), '1')),
+      prepareTransaction: jest.fn().mockImplementation((tx) => Promise.resolve(tx)),
       sendTransaction: jest.fn().mockResolvedValue({
         status: 'ERROR',
         errorResult: { toXDR: () => 'base64-error' },
@@ -118,6 +121,7 @@ describe('SorobanClient', () => {
   it('throws when the transaction fails on-chain', async () => {
     const fakeServer = {
       getAccount: jest.fn().mockResolvedValue(new Account(admin.publicKey(), '1')),
+      prepareTransaction: jest.fn().mockImplementation((tx) => Promise.resolve(tx)),
       sendTransaction: jest.fn().mockResolvedValue({
         status: 'PENDING',
         hash: 'tx-failed',

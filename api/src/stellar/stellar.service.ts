@@ -56,7 +56,12 @@ export class StellarService {
   ) {}
 
   private contract(key: string): string {
-    const value = this.config.get<string>(key);
+    const altKey = key.endsWith('_CONTRACT')
+      ? `CONTRACT_${key.slice(0, -'_CONTRACT'.length)}`
+      : undefined;
+    const value =
+      this.config.get<string>(key) ??
+      (altKey ? this.config.get<string>(altKey) : undefined);
     if (!value) {
       throw new BadGatewayException(
         `${key} is not configured; set it to the deployed contract address`,
@@ -155,6 +160,15 @@ export class StellarService {
     metadata: Record<string, unknown>,
     ipfsHash: string,
   ): Promise<string> {
+    const { txHash } = await this.submitCreditWithId(issuer, metadata, ipfsHash);
+    return txHash;
+  }
+
+  async submitCreditWithId(
+    issuer: string,
+    metadata: Record<string, unknown>,
+    ipfsHash: string,
+  ): Promise<{ txHash: string; creditId: number | null }> {
     this.warnIfSignerMismatch('submitCredit', issuer, this.adminSecret());
     const receipt = await this.invoke(
       'CREDIT_REGISTRY_CONTRACT',
@@ -166,12 +180,15 @@ export class StellarService {
       ],
       this.adminSecret(),
     );
+    const creditId =
+      typeof receipt.returnValue === 'bigint' ||
+      typeof receipt.returnValue === 'number'
+        ? Number(receipt.returnValue)
+        : null;
     this.logger.log(
-      `submitCredit: issuer=${issuer}, creditId=${
-        String(receipt.returnValue ?? '?')
-      }, tx=${receipt.hash}`,
+      `submitCredit: issuer=${issuer}, creditId=${String(creditId ?? '?')}, tx=${receipt.hash}`,
     );
-    return receipt.hash;
+    return { txHash: receipt.hash, creditId };
   }
 
   async approveAndMint(
@@ -187,13 +204,18 @@ export class StellarService {
       this.verifierSecret(),
     );
     const value = receipt.returnValue;
-    if (Array.isArray(value) && value.length > 0) {
+    if (value === null || value === undefined) return null;
+    if (value instanceof Buffer || value instanceof Uint8Array) {
+      return bytesToHex(value);
+    }
+    if (Array.isArray(value)) {
+      if (value.length === 0) return null;
       const first = value[0];
-      return first instanceof Buffer
+      return first instanceof Buffer || first instanceof Uint8Array
         ? bytesToHex(first)
         : String(first ?? '');
     }
-    return null;
+    return typeof value === 'string' ? value : String(value);
   }
 
   async rejectCredit(
@@ -246,10 +268,31 @@ export class StellarService {
       ],
       this.adminSecret(),
     );
-    const record = zipNativeFields(
-      RETIREMENT_FIELDS,
-      Array.isArray(receipt.returnValue) ? receipt.returnValue : [],
-    );
+    let record: Record<string, unknown> = {};
+    if (Array.isArray(receipt.returnValue)) {
+      record = zipNativeFields(RETIREMENT_FIELDS, receipt.returnValue);
+    } else if (receipt.returnValue && typeof receipt.returnValue === 'object') {
+      const raw = receipt.returnValue as Record<string, unknown>;
+      record = {
+        creditId: raw.credit_id ?? raw.creditId,
+        retiredBy: raw.retired_by ?? raw.retiredBy,
+        beneficiary: raw.beneficiary,
+        reason: raw.reason,
+        accountingPeriod: raw.accounting_period ?? raw.accountingPeriod,
+        tonnesRetired: raw.tonnes_retired ?? raw.tonnesRetired,
+        txHash: raw.tx_hash ?? raw.txHash,
+        ledgerSequence: raw.ledger_sequence ?? raw.ledgerSequence,
+        timestamp: raw.timestamp,
+        certificateHash: raw.certificate_hash ?? raw.certificateHash,
+      };
+    }
+    const rawCertHash = record.certificateHash;
+    const certificateHash =
+      rawCertHash instanceof Buffer || rawCertHash instanceof Uint8Array
+        ? bytesToHex(rawCertHash)
+        : typeof rawCertHash === 'string'
+          ? rawCertHash
+          : null;
     return {
       creditId,
       retiredBy: record.retiredBy ?? owner,
@@ -257,6 +300,7 @@ export class StellarService {
       reason: record.reason ?? reason,
       accountingPeriod: record.accountingPeriod ?? accountingPeriod,
       txHash: receipt.hash,
+      certificateHash,
       ledgerSequence:
         typeof record.ledgerSequence === 'bigint'
           ? Number(record.ledgerSequence)
@@ -492,14 +536,20 @@ export class StellarService {
       'get_registry_root',
       [scString(registry)],
     );
-    if (sv === null) return null;
-    const native = sv.value() as unknown[];
-    if (!Array.isArray(native) || native.length === 0) return null;
-    const decoded = decodeRegistryRoot(native[0] as RawScVal);
+    if (sv === null || sv.switch().name === 'scvVoid') return null;
+    let targetSv: RawScVal = sv;
+    if (sv.switch().name === 'scvVec') {
+      const arr = sv.value() as unknown[];
+      if (!Array.isArray(arr) || arr.length === 0) return null;
+      targetSv = arr[0] as RawScVal;
+    }
+    const decoded = decodeRegistryRoot(targetSv);
     return {
       registry,
       root:
-        decoded.root instanceof Buffer ? bytesToHex(decoded.root) : decoded.root,
+        decoded.root instanceof Buffer || decoded.root instanceof Uint8Array
+          ? bytesToHex(decoded.root)
+          : decoded.root,
       blockHeight:
         typeof decoded.blockHeight === 'bigint'
           ? Number(decoded.blockHeight)
@@ -552,7 +602,7 @@ export class StellarService {
   }
 
   async slashVerifier(address: string, amount: number): Promise<boolean> {
-    this.warnIfSignerMismatch('slashVerifier', address, this.adminSecret());
+    this.warnIfSignerMismatch('slashVerifier', this.adminPublicKey(), this.adminSecret());
     const receipt = await this.invoke(
       'VERIFIER_STAKE_CONTRACT',
       'slash',
@@ -572,7 +622,7 @@ export class StellarService {
     asset: string,
     amount: number | bigint,
   ): Promise<boolean> {
-    this.warnIfSignerMismatch('distributeRevenue', asset, this.adminSecret());
+    this.warnIfSignerMismatch('distributeRevenue', this.adminPublicKey(), this.adminSecret());
     const receipt = await this.invoke(
       'REVENUE_SPLIT_CONTRACT',
       'distribute',
@@ -596,16 +646,60 @@ export class StellarService {
       'get_retirement_record',
       [scU64(creditId)],
     );
-    const native = sv === null ? null : (sv.value() as unknown[]);
-    if (sv === null || !Array.isArray(native) || native.length === 0) {
+    if (sv === null || sv.switch().name === 'scvVoid') {
       this.logger.warn(
         `getCertificateHash: no on-chain retirement record for credit ${creditId}`,
       );
       return '';
     }
-    const record = decodeRetirementRecord(native[0] as RawScVal);
+    let targetSv: RawScVal = sv;
+    if (sv.switch().name === 'scvVec') {
+      const native = sv.value() as unknown[];
+      if (!Array.isArray(native) || native.length === 0) {
+        this.logger.warn(
+          `getCertificateHash: no on-chain retirement record for credit ${creditId}`,
+        );
+        return '';
+      }
+      targetSv = native[0] as RawScVal;
+    }
+    const record = decodeRetirementRecord(targetSv);
     const hash = record.certificateHash;
-    return hash instanceof Buffer ? bytesToHex(hash) : String(hash ?? '');
+    return hash instanceof Buffer || hash instanceof Uint8Array
+      ? bytesToHex(hash)
+      : String(hash ?? '');
+  }
+
+  async buildUnsignedContractCall(
+    contractKey: string,
+    method: string,
+    args: RawScVal[],
+    sourcePublicKey: string,
+  ): Promise<string> {
+    try {
+      return await this.soroban.buildUnsignedTx({
+        contractId: this.contract(contractKey),
+        method,
+        args,
+        sourcePublicKey,
+      });
+    } catch (error) {
+      if (error instanceof SorobanError) {
+        throw new BadGatewayException(error.message);
+      }
+      throw error;
+    }
+  }
+
+  async submitSignedXdr(signedXdr: string) {
+    try {
+      return await this.soroban.submitSignedXdr(signedXdr);
+    } catch (error) {
+      if (error instanceof SorobanError) {
+        throw new BadGatewayException(error.message);
+      }
+      throw error;
+    }
   }
 
   private adminPublicKey(): string {

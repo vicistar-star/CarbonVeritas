@@ -54,6 +54,7 @@ export class SorobanClient {
   get rpcUrl(): string {
     return (
       this.config.get<string>('SOROBAN_RPC_URL') ??
+      this.config.get<string>('STELLAR_SOROBAN_RPC') ??
       'https://soroban-testnet.stellar.org'
     );
   }
@@ -134,9 +135,11 @@ export class SorobanClient {
       .addOperation(contract.call(method, ...args))
       .setTimeout(30)
       .build();
-    tx.sign(signer);
 
-    const send = await this.server.sendTransaction(tx);
+    const prepared = await this.server.prepareTransaction(tx);
+    prepared.sign(signer);
+
+    const send = await this.server.sendTransaction(prepared);
     if (send.status === 'ERROR') {
       const errorResult = send.errorResult?.toXDR('base64') ?? 'no error result';
       throw new SorobanError(
@@ -145,6 +148,51 @@ export class SorobanClient {
     }
 
     this.logger.log(`Contract call ${method} submitted, tx=${send.hash}`);
+
+    const receipt = await this.waitForReceipt(send.hash);
+    const returnValue = receipt.returnValue
+      ? scValToNative(receipt.returnValue)
+      : null;
+
+    return { hash: send.hash, status: 'SUCCESS', returnValue };
+  }
+
+  /**
+   * Build and simulate/prepare an unsigned Soroban contract transaction XDR
+   * for client-side wallet signing (e.g., Freighter).
+   */
+  async buildUnsignedTx(options: {
+    contractId: string;
+    method: string;
+    args: RawScVal[];
+    sourcePublicKey: string;
+    fee?: string;
+  }): Promise<string> {
+    const { contractId, method, args, sourcePublicKey } = options;
+    const contract = new Contract(contractId);
+    const source = await this.server.getAccount(sourcePublicKey);
+    const fee = options.fee ?? this.defaultFee();
+
+    const tx = new TransactionBuilder(source, {
+      fee,
+      networkPassphrase: this.networkPassphrase,
+    })
+      .addOperation(contract.call(method, ...args))
+      .setTimeout(300)
+      .build();
+
+    const prepared = await this.server.prepareTransaction(tx);
+    return prepared.toXDR();
+  }
+
+  /** Submit a client-signed Soroban transaction XDR and wait for settlement. */
+  async submitSignedXdr(signedXdr: string): Promise<SorobanInvokeReceipt> {
+    const tx = TransactionBuilder.fromXDR(signedXdr, this.networkPassphrase);
+    const send = await this.server.sendTransaction(tx);
+    if (send.status === 'ERROR') {
+      const errorResult = send.errorResult?.toXDR('base64') ?? 'no error result';
+      throw new SorobanError(`Signed transaction rejected: ${errorResult}`);
+    }
 
     const receipt = await this.waitForReceipt(send.hash);
     const returnValue = receipt.returnValue
