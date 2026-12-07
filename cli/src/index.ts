@@ -10,6 +10,7 @@ import { registerAdminCommands } from './commands/admin';
 import { registerReportingCommands } from './commands/reporting';
 import { registerBridgeCommands } from './commands/bridge';
 import { registerRevenueSplitCommands } from './commands/revenue-split';
+import { registerAuthCommands } from './commands/auth';
 
 const program = new Command();
 
@@ -37,5 +38,6 @@ registerAdminCommands(program);
 registerReportingCommands(program);
 registerBridgeCommands(program);
 registerRevenueSplitCommands(program);
+registerAuthCommands(program);
 
 program.parse(process.argv);

@@ -710,3 +710,26 @@ describe('AdminModule', () => {
     });
   });
 });
+
+describe('CertificatesModule', () => {
+  it('throws on non-ok downloadPdf responses', async () => {
+    const { client } = makeHarness();
+    const { CertificatesModule } = await import('../src/certificates');
+    const certs = new CertificatesModule(client);
+
+    const origFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      statusText: 'Not Found',
+    }) as never;
+
+    try {
+      await expect(certs.downloadPdf('missing-cert')).rejects.toThrow(
+        'Failed to download certificate PDF (404 Not Found)',
+      );
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+});

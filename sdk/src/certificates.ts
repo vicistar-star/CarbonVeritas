@@ -15,6 +15,9 @@ export class CertificatesModule {
         ? { Authorization: `Bearer ${this.client.authToken}` }
         : {},
     });
+    if (!res.ok) {
+      throw new Error(`Failed to download certificate PDF (${res.status} ${res.statusText})`);
+    }
     return res.arrayBuffer();
   }
 

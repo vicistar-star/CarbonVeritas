@@ -9,6 +9,7 @@ import { registerAdminCommands } from '../src/commands/admin';
 import { registerReportingCommands } from '../src/commands/reporting';
 import { registerBridgeCommands } from '../src/commands/bridge';
 import { registerRevenueSplitCommands } from '../src/commands/revenue-split';
+import { registerAuthCommands } from '../src/commands/auth';
 
 describe('CLI Commands Registration', () => {
   let program: Command;
@@ -104,5 +105,16 @@ describe('CLI Commands Registration', () => {
     const admin = program.commands.find((c) => c.name() === 'admin');
     const adminSubs = admin!.commands.map((c) => c.name());
     expect(adminSubs).toContain('verifiers:slash');
+  });
+
+  it('registers auth command and subcommands', () => {
+    registerAuthCommands(program);
+
+    const auth = program.commands.find((c) => c.name() === 'auth');
+    expect(auth).toBeDefined();
+
+    const subcommands = auth!.commands.map((c) => c.name());
+    expect(subcommands).toContain('login');
+    expect(subcommands).toContain('status');
   });
 });
