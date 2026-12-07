@@ -95,23 +95,25 @@ export class CertificatesService {
       throw new NotFoundException('Certificate not found');
     }
 
-    const retirement = await this.prisma.retirement.findFirst({
-      where: { certificateHash: certificate.certificateHash ?? undefined },
-      include: {
-        credit: {
-          select: {
-            creditId: true,
-            projectId: true,
-            methodology: true,
-            geography: true,
-            vintageStart: true,
-            vintageEnd: true,
-            tonnes: true,
-            serialPrefix: true,
+    const retirement = certificate.certificateHash
+      ? await this.prisma.retirement.findFirst({
+          where: { certificateHash: certificate.certificateHash },
+          include: {
+            credit: {
+              select: {
+                creditId: true,
+                projectId: true,
+                methodology: true,
+                geography: true,
+                vintageStart: true,
+                vintageEnd: true,
+                tonnes: true,
+                serialPrefix: true,
+              },
+            },
           },
-        },
-      },
-    });
+        })
+      : null;
 
     return {
       id: certificate.id,
@@ -320,13 +322,71 @@ export class CertificatesService {
       }
     } catch (err) {
       this.logger.warn(
-        `PDF generation unavailable, returning placeholder: ${(err as Error).message}`,
+        `Puppeteer unavailable (${(err as Error).message}); generating built-in PDF 1.4 certificate`,
       );
-      return Buffer.from(
-        JSON.stringify(certificate, null, 2),
-        'utf-8',
-      );
+      return this.buildMinimalPdf(certificate);
     }
+  }
+
+  private buildMinimalPdf(certificate: Record<string, unknown>): Buffer {
+    const metadata = (certificate.metadata ?? {}) as Record<string, unknown>;
+    const escapePdf = (text: string) =>
+      text
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)')
+        .replace(/[^\x20-\x7E]/g, '?');
+
+    const createdAt =
+      certificate.createdAt instanceof Date
+        ? certificate.createdAt.toISOString()
+        : String(certificate.createdAt ?? new Date().toISOString());
+
+    const lines = [
+      'CarbonVeritas - Carbon Credit Retirement Certificate',
+      `Certificate ID: ${String(certificate.id ?? 'N/A')}`,
+      `Project ID: ${String(metadata.projectId ?? 'N/A')}`,
+      `Methodology: ${String(metadata.methodology ?? 'N/A')}`,
+      `Beneficiary: ${String(metadata.beneficiary ?? 'N/A')}`,
+      `Tonnes Retired: ${String(metadata.tonnes ?? metadata.tonnesRetired ?? 'N/A')} tCO2e`,
+      `Reason: ${String(metadata.reason ?? 'N/A')}`,
+      `Accounting Period: ${String(metadata.accountingPeriod ?? 'N/A')}`,
+      `Certificate Hash: ${String(certificate.certificateHash ?? 'N/A')}`,
+      `Transaction Hash: ${String(certificate.txHash ?? 'N/A')}`,
+      `Issued At: ${createdAt}`,
+    ];
+
+    const streamOps = [
+      'BT',
+      '/F1 16 Tf',
+      '50 760 Td',
+      `(${escapePdf(lines[0])}) Tj`,
+      '/F1 11 Tf',
+      ...lines.slice(1).map((line) => `0 -22 Td (${escapePdf(line)}) Tj`),
+      'ET',
+    ].join('\n');
+
+    const objects = [
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n',
+      `4 0 obj\n<< /Length ${Buffer.byteLength(streamOps, 'utf-8')} >>\nstream\n${streamOps}\nendstream\nendobj\n`,
+      '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    ];
+
+    let pdf = '%PDF-1.4\n';
+    const offsets: number[] = [0];
+    for (const obj of objects) {
+      offsets.push(Buffer.byteLength(pdf, 'utf-8'));
+      pdf += obj;
+    }
+    const xrefOffset = Buffer.byteLength(pdf, 'utf-8');
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i < offsets.length; i++) {
+      pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    }
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+    return Buffer.from(pdf, 'utf-8');
   }
 
   private generateCertificateHash(

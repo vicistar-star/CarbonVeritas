@@ -73,13 +73,20 @@ export class RetirementService {
         tonnesRetired,
         txHash: result.txHash as string,
         ledgerSequence: result.ledgerSequence as number,
+        certificateHash: (result.certificateHash as string | null) ?? undefined,
       },
     });
 
-    if (tonnesRetired >= credit.tonnes) {
+    const remainingTonnes = credit.tonnes - tonnesRetired;
+    if (remainingTonnes <= 0) {
       await this.prisma.credit.update({
         where: { creditId },
         data: { status: 'RETIRED' },
+      });
+    } else {
+      await this.prisma.credit.update({
+        where: { creditId },
+        data: { tonnes: remainingTonnes },
       });
     }
 
@@ -155,5 +162,22 @@ export class RetirementService {
         certificateHash: r.certificateHash,
       })),
     };
+  }
+
+  async getRetirementRecord(creditId: number) {
+    const credit = await this.prisma.credit.findUnique({
+      where: { creditId },
+    });
+    if (!credit) {
+      throw new NotFoundException('Credit not found');
+    }
+    const retirement = await this.prisma.retirement.findFirst({
+      where: { creditId: credit.id },
+      orderBy: { timestamp: 'desc' },
+    });
+    if (!retirement) {
+      throw new NotFoundException('Retirement record not found');
+    }
+    return retirement;
   }
 }

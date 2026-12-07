@@ -34,4 +34,11 @@ export class RetirementController {
   async getCertificate(@Param('id', ParseIntPipe) id: number) {
     return this.retirementService.getCertificate(id);
   }
+
+  @Public()
+  @Get(':id/retirement')
+  @ApiOperation({ summary: 'Get latest retirement record for a credit' })
+  async getRetirement(@Param('id', ParseIntPipe) id: number) {
+    return this.retirementService.getRetirementRecord(id);
+  }
 }

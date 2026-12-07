@@ -225,7 +225,7 @@ model WebhookDelivery {
   error      String?
   createdAt  DateTime @default(now())
 
-  webhook Webhook @relation(fields: [webhookId], references: [id])
+  webhook Webhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
 
   @@index([webhookId])
   @@index([eventType])

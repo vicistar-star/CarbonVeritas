@@ -46,11 +46,9 @@ export class MarketplaceService {
       throw new BadRequestException('You already have an active offer for this credit');
     }
 
-    const lastOffer = await this.prisma.offer.findFirst({
-      orderBy: { offerId: 'desc' },
-      select: { offerId: true },
-    });
-    const offerId = (lastOffer?.offerId ?? 0) + 1;
+    if (dto.amount > credit.tonnes) {
+      throw new BadRequestException('Offer amount exceeds credit tonnes');
+    }
 
     const expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
 
@@ -61,11 +59,20 @@ export class MarketplaceService {
     const onChainOfferId = await this.stellar.createOffer(
       wallet,
       dto.creditId,
-      dto.pricePerTonne,
-      dto.amount,
+      Math.round(dto.pricePerTonne),
+      Math.round(dto.amount),
       dto.currency,
       expiresAt ? expiresAt.getTime() : null,
     );
+
+    const lastOffer = await this.prisma.offer.findFirst({
+      orderBy: { offerId: 'desc' },
+      select: { offerId: true },
+    });
+    const offerId =
+      onChainOfferId && onChainOfferId > 0
+        ? onChainOfferId
+        : (lastOffer?.offerId ?? 0) + 1;
 
     const offer = await this.prisma.offer.create({
       data: {
@@ -139,24 +146,28 @@ export class MarketplaceService {
       throw new BadRequestException('On-chain transaction failed');
     }
 
-    const [trade] = await Promise.all([
-      this.prisma.trade.create({
-        data: {
-          offerId: offer.id,
-          buyerId: userId,
-          amount,
-          totalPrice,
-          creditId: offer.credit.id,
-        },
-      }),
-      this.prisma.credit.update({
-        where: { id: offer.credit.id },
-        data: { ownerId: userId },
-      }),
-    ]);
-
     const newFilled = offer.amountFilled + amount;
     const isFilled = newFilled >= offer.amount;
+
+    const tradePromise = this.prisma.trade.create({
+      data: {
+        offerId: offer.id,
+        buyerId: userId,
+        amount,
+        totalPrice,
+        creditId: offer.credit.id,
+      },
+    });
+
+    const [trade] = isFilled
+      ? await Promise.all([
+          tradePromise,
+          this.prisma.credit.update({
+            where: { id: offer.credit.id },
+            data: { ownerId: userId },
+          }),
+        ])
+      : [await tradePromise];
 
     await this.prisma.offer.update({
       where: { offerId },
@@ -178,6 +189,29 @@ export class MarketplaceService {
     });
 
     return trade;
+  }
+
+  async getOffer(offerId: number) {
+    const offer = await this.prisma.offer.findUnique({
+      where: { offerId },
+      include: {
+        credit: {
+          select: {
+            creditId: true,
+            projectId: true,
+            methodology: true,
+            geography: true,
+            vintageStart: true,
+            vintageEnd: true,
+          },
+        },
+        seller: { select: { id: true, stellarPub: true } },
+      },
+    });
+    if (!offer) {
+      throw new NotFoundException('Offer not found');
+    }
+    return offer;
   }
 
   async cancelOffer(userId: string, wallet: string, offerId: number) {

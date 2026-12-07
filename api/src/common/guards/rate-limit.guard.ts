@@ -41,6 +41,15 @@ export class RateLimitGuard implements CanActivate {
     const key = request.user?.wallet ?? request.ip ?? 'unknown';
     const now = Date.now();
 
+    if (this.buckets.size > 10000) {
+      const cutoff = now - this.refillInterval * 600;
+      for (const [k, b] of this.buckets.entries()) {
+        if (b.lastRefill < cutoff) {
+          this.buckets.delete(k);
+        }
+      }
+    }
+
     let bucket = this.buckets.get(key);
     if (!bucket) {
       bucket = { tokens: capacity, lastRefill: now };

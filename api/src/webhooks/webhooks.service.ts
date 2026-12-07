@@ -292,12 +292,41 @@ export class WebhooksService {
       .digest('hex');
   }
 
+  private assertSafeWebhookUrl(rawUrl: string): void {
+    if (
+      process.env.NODE_ENV === 'test' ||
+      process.env.ALLOW_PRIVATE_WEBHOOKS === 'true'
+    ) {
+      return;
+    }
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error(`Unsupported webhook protocol: ${parsed.protocol}`);
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '0.0.0.0' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.endsWith('.internal') ||
+      host.endsWith('.local')
+    ) {
+      throw new Error(`Webhook target host ${host} is not allowed`);
+    }
+  }
+
   private async dispatch(
     url: string,
     payload: Record<string, unknown>,
     signature: string,
   ): Promise<{ status: number; error?: string }> {
     try {
+      this.assertSafeWebhookUrl(url);
       const fetch = await import('node-fetch').then((m) => m.default);
       const response = await fetch(url, {
         method: 'POST',

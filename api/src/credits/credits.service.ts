@@ -51,26 +51,53 @@ export class CreditsService {
 
     const { ipfsHash } = await this.ipfs.pinJson(ipfsPayload);
 
-    const txHash = await this.stellar.submitCredit(
-      wallet,
-      {
-        projectId: dto.projectId,
-        methodology: dto.methodology,
-        vintageStart: Math.floor(new Date(dto.vintageStart).getTime() / 1000),
-        vintageEnd: Math.floor(new Date(dto.vintageEnd).getTime() / 1000),
-        tonnes: dto.tonnes,
-        geography: dto.geography,
-        serialPrefix,
-        sdgFlags: ipfsPayload.sdgFlags,
-        permanenceRating: ipfsPayload.permanenceRating,
-        bufferContributionPct: ipfsPayload.bufferContributionPct,
-        additionalityType: ipfsPayload.additionalityType,
-        ipfsHash,
-      },
-      ipfsHash,
-    );
+    const { txHash, creditId: onChainCreditId } =
+      typeof (this.stellar as { submitCreditWithId?: unknown }).submitCreditWithId ===
+      'function'
+        ? await this.stellar.submitCreditWithId(
+            wallet,
+            {
+              projectId: dto.projectId,
+              methodology: dto.methodology,
+              vintageStart: Math.floor(new Date(dto.vintageStart).getTime() / 1000),
+              vintageEnd: Math.floor(new Date(dto.vintageEnd).getTime() / 1000),
+              tonnes: Math.round(dto.tonnes),
+              geography: dto.geography,
+              serialPrefix,
+              sdgFlags: ipfsPayload.sdgFlags,
+              permanenceRating: ipfsPayload.permanenceRating,
+              bufferContributionPct: ipfsPayload.bufferContributionPct,
+              additionalityType: ipfsPayload.additionalityType,
+              ipfsHash,
+            },
+            ipfsHash,
+          )
+        : {
+            txHash: await this.stellar.submitCredit(
+              wallet,
+              {
+                projectId: dto.projectId,
+                methodology: dto.methodology,
+                vintageStart: Math.floor(new Date(dto.vintageStart).getTime() / 1000),
+                vintageEnd: Math.floor(new Date(dto.vintageEnd).getTime() / 1000),
+                tonnes: Math.round(dto.tonnes),
+                geography: dto.geography,
+                serialPrefix,
+                sdgFlags: ipfsPayload.sdgFlags,
+                permanenceRating: ipfsPayload.permanenceRating,
+                bufferContributionPct: ipfsPayload.bufferContributionPct,
+                additionalityType: ipfsPayload.additionalityType,
+                ipfsHash,
+              },
+              ipfsHash,
+            ),
+            creditId: null,
+          };
 
-    const creditCounter = await this.getNextCreditCounter();
+    const creditCounter =
+      onChainCreditId && onChainCreditId > 0
+        ? onChainCreditId
+        : await this.getNextCreditCounter();
 
     const credit = await this.prisma.credit.create({
       data: {

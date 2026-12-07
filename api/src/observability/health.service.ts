@@ -14,6 +14,8 @@ export interface HealthCheckResult {
 export class HealthService implements OnModuleInit {
   private readonly logger = new Logger(HealthService.name);
 
+  private refreshTimer?: NodeJS.Timeout;
+
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
@@ -23,6 +25,12 @@ export class HealthService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     await this.refreshBusinessMetrics();
+    if (process.env.NODE_ENV !== 'test') {
+      this.refreshTimer = setInterval(() => {
+        void this.refreshBusinessMetrics();
+      }, 60_000);
+      this.refreshTimer.unref();
+    }
   }
 
   async refreshBusinessMetrics(): Promise<void> {

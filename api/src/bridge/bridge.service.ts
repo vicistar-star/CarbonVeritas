@@ -71,6 +71,43 @@ export class BridgeService {
       include: { bridger: { select: { id: true, stellarPub: true } } },
     });
 
+    const creditData = {
+      creditId,
+      projectId: dto.metadata.projectId,
+      methodology: dto.metadata.methodology,
+      vintageStart: new Date(dto.metadata.vintageStart * 1000),
+      vintageEnd: new Date(dto.metadata.vintageEnd * 1000),
+      tonnes: dto.metadata.tonnes,
+      geography: dto.metadata.geography,
+      serialPrefix: dto.metadata.serialPrefix,
+      sdgFlags: dto.metadata.sdgFlags ?? 0,
+      permanenceRating: dto.metadata.permanenceRating ?? 50,
+      bufferContributionPct: dto.metadata.bufferContributionPct ?? 10,
+      additionalityType: dto.metadata.additionalityType ?? 0,
+      ipfsHash: dto.metadata.ipfsHash ?? '',
+      status: 'ACTIVE' as const,
+      issuerId: userId,
+      ownerId: userId,
+    };
+
+    if (this.prisma.credit && typeof (this.prisma.credit as { upsert?: unknown }).upsert === 'function') {
+      await this.prisma.credit.upsert({
+        where: { creditId },
+        create: creditData,
+        update: {
+          ownerId: userId,
+          status: 'ACTIVE',
+        },
+      });
+    } else if (this.prisma.credit?.create) {
+      const existingCredit = await this.prisma.credit.findUnique?.({
+        where: { creditId },
+      });
+      if (!existingCredit) {
+        await this.prisma.credit.create({ data: creditData });
+      }
+    }
+
     this.logger.log(
       `Bridge in: creditId=${creditId}, ${dto.sourceRegistry}/${dto.sourceSerial}, tx=${txHash}`,
     );
@@ -105,8 +142,16 @@ export class BridgeService {
 
     const updated = await this.prisma.bridgeRecord.update({
       where: { id: record.id },
-      data: { status: 'OUTBOUND', txHash },
+      data: {
+        status: 'OUTBOUND',
+        txHash,
+      },
       include: { bridger: { select: { id: true, stellarPub: true } } },
+    });
+
+    await this.prisma.credit.update({
+      where: { creditId },
+      data: { status: 'BRIDGED' },
     });
 
     this.logger.log(`Bridge out: creditId=${creditId}, tx=${txHash}`);

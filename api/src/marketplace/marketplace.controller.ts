@@ -53,6 +53,13 @@ export class MarketplaceController {
   }
 
   @Public()
+  @Get('offer/:id')
+  @ApiOperation({ summary: 'Get a single marketplace offer by ID' })
+  async getOffer(@Param('id', ParseIntPipe) id: number) {
+    return this.marketplaceService.getOffer(id);
+  }
+
+  @Public()
   @Get('listings')
   @ApiOperation({ summary: 'List active offers with filters and pagination' })
   async getListings(@Query() filters: MarketplaceFilterDto) {

@@ -81,6 +81,7 @@ export function createPrismaMock() {
       create: jest.fn(),
       findUnique: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
       deleteMany: jest.fn(),
     },
     bridgeRecord: {

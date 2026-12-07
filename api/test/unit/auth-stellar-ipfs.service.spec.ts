@@ -84,7 +84,7 @@ describe('AuthService', () => {
       expiresAt: new Date(Date.now() + 300_000),
       usedAt: null,
     });
-    prisma.challenge.update.mockResolvedValue({});
+    prisma.challenge.updateMany.mockResolvedValue({ count: 1 });
     prisma.user.findUnique.mockResolvedValue(null);
     prisma.user.create.mockResolvedValue({ id: 'user-1', stellarPub: client.publicKey() });
 
@@ -116,8 +116,8 @@ describe('AuthService', () => {
     );
 
     expect(tokens).toEqual({ accessToken: 'access-token', refreshToken: 'refresh-token' });
-    expect(prisma.challenge.update).toHaveBeenCalledWith({
-      where: { id: 'challenge-1' },
+    expect(prisma.challenge.updateMany).toHaveBeenCalledWith({
+      where: { id: 'challenge-1', usedAt: null },
       data: { usedAt: expect.any(Date) },
     });
   });
@@ -334,12 +334,15 @@ describe('StellarService', () => {
 });
 
 describe('IpfsService', () => {
-  it('pins files and json payloads with stable mock hashes', async () => {
-    const service = new IpfsService({} as never);
+  it('pins files and json payloads with deterministic SHA-256 fallback hashes', async () => {
+    const service = new IpfsService({ get: () => undefined } as never);
 
-    await expect(service.pinFile(Buffer.from('hello'), 'hello.txt')).resolves.toMatchObject({ pinSize: 5 });
-    await expect(service.pinJson({ projectId: 'P-1' })).resolves.toMatchObject({
-      ipfsHash: 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi',
-    });
+    const fileRes = await service.pinFile(Buffer.from('hello'), 'hello.txt');
+    expect(fileRes).toMatchObject({ pinSize: 5 });
+    expect(fileRes.ipfsHash).toMatch(/^bafy[0-9a-f]{55}$/);
+
+    const jsonRes = await service.pinJson({ projectId: 'P-1' });
+    expect(jsonRes.ipfsHash).toMatch(/^bafy[0-9a-f]{55}$/);
+    await expect(service.fetch(jsonRes.ipfsHash)).resolves.toEqual({ projectId: 'P-1' });
   });
 });

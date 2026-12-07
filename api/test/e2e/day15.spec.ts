@@ -196,7 +196,7 @@ describe('Day 15 E2E smoke flows', () => {
       challenge: {
         deleteMany: jest.fn(() => reset(state.challenges)),
         create: jest.fn(({ data }) => {
-          const challenge = { id: id('challenge'), createdAt: now(), ...data };
+          const challenge = { id: id('challenge'), usedAt: null, createdAt: now(), ...data };
           state.challenges.push(challenge);
           return challenge;
         }),
@@ -208,6 +208,16 @@ describe('Day 15 E2E smoke flows', () => {
           if (!challenge) return null;
           Object.assign(challenge, data);
           return challenge;
+        }),
+        updateMany: jest.fn(({ where, data }) => {
+          let count = 0;
+          for (const challenge of state.challenges) {
+            if (matches(challenge, where)) {
+              Object.assign(challenge, data);
+              count++;
+            }
+          }
+          return { count };
         }),
       },
     };

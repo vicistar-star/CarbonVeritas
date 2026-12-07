@@ -126,6 +126,29 @@ export class AdminService {
       args: [scAddress(adminPub), scAddress(address)],
       signerSecret: this.requireAdminSecret(),
     });
+    if (this.prisma.user && this.prisma.verifier) {
+      let user = await this.prisma.user.findUnique({
+        where: { stellarPub: address },
+      });
+      if (!user && this.prisma.user.create) {
+        user = await this.prisma.user.create({ data: { stellarPub: address } });
+      }
+      if (user) {
+        const existing = await this.prisma.verifier.findFirst({
+          where: { userId: user.id },
+        });
+        if (existing) {
+          await this.prisma.verifier.update({
+            where: { id: existing.id },
+            data: { status: 'ACTIVE' },
+          });
+        } else {
+          await this.prisma.verifier.create({
+            data: { userId: user.id, stake: 0, status: 'ACTIVE' },
+          });
+        }
+      }
+    }
     return true;
   }
 
@@ -138,6 +161,22 @@ export class AdminService {
       args: [scAddress(adminPub), scAddress(address)],
       signerSecret: this.requireAdminSecret(),
     });
+    if (this.prisma.user && this.prisma.verifier) {
+      const user = await this.prisma.user.findUnique({
+        where: { stellarPub: address },
+      });
+      if (user) {
+        const existing = await this.prisma.verifier.findFirst({
+          where: { userId: user.id },
+        });
+        if (existing) {
+          await this.prisma.verifier.update({
+            where: { id: existing.id },
+            data: { status: 'UNREGISTERED' },
+          });
+        }
+      }
+    }
     return true;
   }
 

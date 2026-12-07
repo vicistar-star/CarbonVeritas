@@ -10,12 +10,18 @@ import { JwtAuthGuard } from './jwt-auth.guard';
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
-      useFactory: () => ({
-        secret: process.env.JWT_SECRET ?? 'default-secret-change-me',
-        signOptions: {
-          expiresIn: process.env.JWT_EXPIRY ?? '24h',
-        },
-      }),
+      useFactory: () => {
+        const secret = process.env.JWT_SECRET;
+        if (!secret && process.env.NODE_ENV === 'production') {
+          throw new Error('JWT_SECRET must be set in production');
+        }
+        return {
+          secret: secret ?? 'default-secret-change-me',
+          signOptions: {
+            expiresIn: process.env.JWT_EXPIRY ?? '24h',
+          },
+        };
+      },
     }),
   ],
   controllers: [AuthController],

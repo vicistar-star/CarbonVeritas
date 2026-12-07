@@ -182,10 +182,32 @@ export class AuthService {
       }
     }
 
-    await this.prisma.challenge.update({
-      where: { id: challengeId },
+    if (challenge.transaction && challenge.transaction !== 'xdr') {
+      try {
+        const expected = TransactionBuilder.fromXDR(
+          challenge.transaction,
+          networkPassphrase,
+        );
+        if (
+          'sequence' in parsed &&
+          'sequence' in expected &&
+          parsed.sequence !== expected.sequence
+        ) {
+          throw new UnauthorizedException('Signed challenge does not match issued challenge');
+        }
+      } catch (err) {
+        if (err instanceof UnauthorizedException) throw err;
+        throw new UnauthorizedException('Invalid stored challenge');
+      }
+    }
+
+    const consumed = await this.prisma.challenge.updateMany({
+      where: { id: challengeId, usedAt: null },
       data: { usedAt: new Date() },
     });
+    if (consumed.count !== 1) {
+      throw new UnauthorizedException('Challenge has already been used');
+    }
 
     let user = await this.prisma.user.findUnique({
       where: { stellarPub: wallet },

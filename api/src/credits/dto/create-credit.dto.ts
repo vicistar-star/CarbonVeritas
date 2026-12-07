@@ -1,6 +1,7 @@
 import {
   IsString,
   IsNotEmpty,
+  IsDateString,
   IsNumber,
   IsOptional,
   IsArray,
@@ -24,12 +25,12 @@ export class CreateCreditDto {
   methodology: string;
 
   @ApiProperty({ description: 'Vintage start date (ISO 8601)', example: '2023-01-01' })
-  @IsString()
+  @IsDateString()
   @IsNotEmpty()
   vintageStart: string;
 
   @ApiProperty({ description: 'Vintage end date (ISO 8601)', example: '2023-12-31' })
-  @IsString()
+  @IsDateString()
   @IsNotEmpty()
   vintageEnd: string;
 

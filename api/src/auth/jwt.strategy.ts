@@ -6,6 +6,15 @@ import { PrismaService } from '../prisma/prisma.service';
 interface JwtPayload {
   sub: string;
   wallet: string;
+  type?: 'access' | 'refresh';
+}
+
+function resolveJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret && process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET must be set in production');
+  }
+  return secret ?? 'default-secret-change-me';
 }
 
 @Injectable()
@@ -14,11 +23,15 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: process.env.JWT_SECRET ?? 'default-secret-change-me',
+      secretOrKey: resolveJwtSecret(),
     });
   }
 
   async validate(payload: JwtPayload) {
+    if (payload.type === 'refresh') {
+      throw new UnauthorizedException('Refresh token cannot be used as an access token');
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
     });

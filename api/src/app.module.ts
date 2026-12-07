@@ -63,11 +63,11 @@ import { RevenueSplitModule } from './revenue-split/revenue-split.module';
     },
     {
       provide: APP_GUARD,
-      useClass: RateLimitGuard,
+      useClass: JwtAuthGuard,
     },
     {
       provide: APP_GUARD,
-      useClass: JwtAuthGuard,
+      useClass: RateLimitGuard,
     },
   ],
 })
