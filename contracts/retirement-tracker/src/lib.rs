@@ -25,22 +25,13 @@ pub struct RetireInput {
     pub accounting_period: String,
 }
 
-fn compute_certificate_hash(
-    env: &Env,
-    credit_id: u64,
-    tonnes_retired: i128,
-    ledger_sequence: u32,
-    timestamp: u64,
-    beneficiary: &String,
-    reason: &String,
-    accounting_period: &String,
-) -> BytesN<32> {
+fn compute_certificate_hash(env: &Env, record: &RetirementRecord) -> BytesN<32> {
     let mut data = Bytes::new(env);
-    data.extend_from_slice(&credit_id.to_be_bytes());
-    data.extend_from_slice(&tonnes_retired.to_be_bytes());
-    data.extend_from_slice(&ledger_sequence.to_be_bytes());
-    data.extend_from_slice(&timestamp.to_be_bytes());
-    for s in [beneficiary, reason, accounting_period] {
+    data.extend_from_slice(&record.credit_id.to_be_bytes());
+    data.extend_from_slice(&record.tonnes_retired.to_be_bytes());
+    data.extend_from_slice(&record.ledger_sequence.to_be_bytes());
+    data.extend_from_slice(&record.timestamp.to_be_bytes());
+    for s in [&record.beneficiary, &record.reason, &record.accounting_period] {
         let n = core::cmp::min(s.len() as usize, 256);
         let mut tmp = [0u8; 256];
         s.copy_into_slice(&mut tmp[..n]);
@@ -107,19 +98,9 @@ impl RetirementTracker {
 
         let ledger_sequence = env.ledger().sequence();
         let timestamp = env.ledger().timestamp();
-        let certificate_hash = compute_certificate_hash(
-            &env,
-            credit_id,
-            credit.tonnes,
-            ledger_sequence,
-            timestamp,
-            &beneficiary,
-            &reason,
-            &accounting_period,
-        );
         let tx_hash = compute_tx_digest(&env, credit_id, ledger_sequence, timestamp);
 
-        let record = RetirementRecord {
+        let mut record = RetirementRecord {
             credit_id,
             retired_by: owner.clone(),
             beneficiary,
@@ -129,8 +110,9 @@ impl RetirementTracker {
             tx_hash,
             ledger_sequence,
             timestamp,
-            certificate_hash,
+            certificate_hash: BytesN::from_array(&env, &[0u8; 32]),
         };
+        record.certificate_hash = compute_certificate_hash(&env, &record);
         storage::write_retirement_record(&env, credit_id, &record);
         storage::add_retirement_to_beneficiary(&env, &record.beneficiary, credit_id);
         events::emit_retired(&env, &record);
@@ -173,19 +155,9 @@ impl RetirementTracker {
 
             let ledger_sequence = env.ledger().sequence();
             let timestamp = env.ledger().timestamp();
-            let certificate_hash = compute_certificate_hash(
-                &env,
-                input.credit_id,
-                credit.tonnes,
-                ledger_sequence,
-                timestamp,
-                &input.beneficiary,
-                &input.reason,
-                &input.accounting_period,
-            );
             let tx_hash = compute_tx_digest(&env, input.credit_id, ledger_sequence, timestamp);
 
-            let record = RetirementRecord {
+            let mut record = RetirementRecord {
                 credit_id: input.credit_id,
                 retired_by: owner.clone(),
                 beneficiary: input.beneficiary,
@@ -195,8 +167,9 @@ impl RetirementTracker {
                 tx_hash,
                 ledger_sequence,
                 timestamp,
-                certificate_hash,
+                certificate_hash: BytesN::from_array(&env, &[0u8; 32]),
             };
+            record.certificate_hash = compute_certificate_hash(&env, &record);
             storage::write_retirement_record(&env, input.credit_id, &record);
             storage::add_retirement_to_beneficiary(&env, &record.beneficiary, input.credit_id);
             events::emit_retired(&env, &record);
